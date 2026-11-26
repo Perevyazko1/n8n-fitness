@@ -4,7 +4,45 @@
 (см. таблицу проектов в `CLAUDE.md`).
 
 - [OpenAI: аккаунт, кред и бесплатная квота](#openai-аккаунт-кред-и-бесплатная-квота) — какие модели бесплатно и сколько, кто что использует, 09.11.2026
+- [MCP n8n для Claude Desktop: дырка в basic auth](#mcp-n8n-для-claude-desktop-дырка-в-basic-auth) — какие пути открыты и грабли с bind-mount nginx.conf, 25.11.2026
 - [Safe Browsing: «Опасный сайт» на n8n-fitness.ru](#safe-browsing-опасный-сайт-на-n8n-fitnessru) — UI n8n закрыт паролем, запрос в Google, 26.10.2026
+
+---
+
+## MCP n8n для Claude Desktop: дырка в basic auth
+
+Состояние на **25.11.2026**. Claude Desktop не мог подключить MCP-сервер n8n
+(`https://n8n-fitness.ru/mcp-server/http`): после 26.10 весь vhost закрыт basic auth (см. ниже).
+
+**Что открыто** (новый `location ~ ^/(mcp-server|mcp-oauth|\.well-known/oauth-[a-z-]+)(/|$)`
+в `nginx-n8n.conf` и на сервере, `auth_basic off` + `proxy_buffering off`):
+- `/mcp-server/http` — сам MCP; без токена n8n отвечает 401 `Bearer realm="n8n MCP Server"`;
+- `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource[/mcp-server/http]` —
+  дискавери, сюда ходит клиент;
+- `/mcp-oauth/{authorize,token,register,revoke}` — OAuth n8n; `token`/`register` дёргают серверы
+  Anthropic, пароль nginx они ввести не могут — поэтому и нужен был обход.
+
+Пути взяты из метаданных самого n8n (`curl 127.0.0.1:5678/.well-known/oauth-authorization-server`).
+Формы логина там нет (JSON/401) — Safe Browsing не должен ругаться. UI n8n и `/admin` — по-прежнему 401.
+Страница согласия OAuth — часть UI, браузер при подключении один раз спросит basic-пароль.
+В n8n должен быть включён Settings → MCP access.
+
+**Грабли: nginx-контейнер монтирует один файл, read-only** (`/root/nginx/nginx.conf → /etc/nginx/nginx.conf:ro`).
+- `sed -i` и редакторы, которые пишут новый файл, меняют inode → контейнер продолжает видеть
+  СТАРЫЙ файл, `nginx -t`/`reload` проверяют и грузят старую версию, правка «не работает».
+- Записать изнутри контейнера нельзя (ro).
+- Правильно: писать в тот же inode (`cat new > nginx.conf`), тогда хватит `nginx -t && nginx -s reload`.
+  Если inode уже сменился — только `docker restart nginx` (пара секунд простоя, `restart=always`).
+- Проверить новый конфиг ДО рестарта: `docker run --rm --network host -v /root/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+  -v /etc/letsencrypt:/etc/letsencrypt:ro nginx:latest nginx -t`.
+- Понять, что контейнер видит: `docker exec nginx grep -c <строка> /etc/nginx/nginx.conf` против того же на хосте.
+
+**Бэкап**: `/root/nginx/nginx.conf.bak-2026-11-25` (и дубль `nginx.conf.container-bak-2026-11-25` — можно удалить).
+Откат: `cat /root/nginx/nginx.conf.bak-2026-11-25 > /root/nginx/nginx.conf && docker restart nginx`.
+
+Проверено после рестарта: well-known → 200 JSON, `/mcp-oauth/register` GET → 405 (дошло до n8n),
+POST `/mcp-server/http` без токена → 401 Bearer, `/` и `/admin/` → 401 basic, `/healthz`, `robots.txt` → 200.
+Подключение в Claude Desktop — проверить при следующем заходе.
 
 ---
 
@@ -33,6 +71,8 @@
   за `satisfy any` + basic auth, без пароля — с VPN amnezia-wg (`172.17.0.3`).
   Публичны только `/webhook/`, `/webhook-test/`, `/webhook-waiting/`, `/api/`,
   `/django-static/`, `/healthz` и `robots.txt` (`Disallow: /`).
+  С 2026-11-25 ещё MCP-сервер n8n для коннектора Claude: `/mcp-server/`, `/mcp-oauth/`,
+  `/.well-known/oauth-*` — авторизацию там делает сам n8n (OAuth/Bearer), basic auth её ломал.
 - **htpasswd** — `/etc/letsencrypt/n8n-fitness.htpasswd`, логин `andrey`. Лежит там, потому что
   это единственный каталог хоста, смонтированный в nginx-контейнер (его compose не наш).
   Пароль в репо и ворклог не пишу.

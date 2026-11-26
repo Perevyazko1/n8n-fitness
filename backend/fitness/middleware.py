@@ -87,6 +87,17 @@ class ApiMiddleware:
             request.tg_user = None
             return self._cors(self.get_response(request))
 
+        # kaspi-pay для MCP Claude: n8n (Kaspi_Statement_Bot) → недельный бюджет. Сервер-сервер, X-Cron-Secret.
+        # Префикс /api/kaspi-bot/ НЕ попадает в ветку /api/kaspi/ ниже (там initData).
+        if request.path.startswith("/api/kaspi-bot/"):
+            secret = request.headers.get("X-Cron-Secret", "")
+            if not settings.CRON_SECRET or secret != settings.CRON_SECRET:
+                return self._cors(JsonResponse({"ok": False, "error": "kaspi_bot_auth"}, status=403))
+            request.payload = body
+            request.tg_user = None
+            request.kaspi_user = None
+            return self._cors(self.get_response(request))
+
         # kaspi-pay: Mini App другого бота (Kaspi-бот) → initData подписан ЕГО токеном.
         # Пускаем только KASPI_ALLOWED_IDS (траты общие); TgUser не создаём — это не фитнес-юзеры.
         if request.path.startswith("/api/kaspi/"):

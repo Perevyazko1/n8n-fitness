@@ -19,7 +19,7 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.clickjacking import xframe_options_exempt
 
-from . import calc, content, kaspi, platega, reels, streak
+from . import budget, calc, content, kaspi, platega, reels, streak
 from .models import (
     BodyParams, ExerciseLibrary, FoodLog, Payment, Product, Profile, Streak, WalkingLog, WaterLog,
     WorkoutBlock, WorkoutCatalog, WorkoutDone, WorkoutLog,
@@ -529,6 +529,24 @@ def kaspi_cash_delete(request):
     except (kaspi.KaspiError, ValueError) as e:
         return ok({"ok": False, "error": str(e)}, status=400)
     return ok({"ok": True})
+
+def _budget_call(request, action, user_id):
+    try:
+        with transaction.atomic():
+            return ok(budget.run(action, request.payload, user_id=user_id))
+    except kaspi.KaspiError as e:
+        return ok({"ok": False, "error": str(e)}, status=400)
+
+
+def kaspi_budget(request, action):
+    """Недельный бюджет из Mini App: /api/kaspi/budget/<action> (initData Kaspi-бота). Действия — budget.ACTIONS."""
+    return _budget_call(request, action, (request.kaspi_user or {}).get("id"))
+
+
+def kaspi_bot(request, action):
+    """Те же действия для n8n (MCP Claude): /api/kaspi-bot/<action>, авторизация X-Cron-Secret (middleware)."""
+    return _budget_call(request, action, None)
+
 
 def exercises(request):
     """Справочник упражнений для приложения/будущего коуча. Опц. фильтр ?section / по группе."""

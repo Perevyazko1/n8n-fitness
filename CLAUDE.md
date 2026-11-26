@@ -32,7 +32,7 @@
 |---|---|---|
 | `fitness-bot/` | фитнес-ассистент: бот `Fitness_Bot_Phase_3_PG_v2.json`, кроны через Django, `MIGRATION_PLAN.md`; легаси в `archive/` | живой |
 | `vocab-bot/` | отдельный Telegram-бот, 1000 английских слов по Leitner-SRS (таблицы `vocab_*`) | — |
-| `flightwatch/` | мониторинг авиацен под поездки (5 воркфлоу) | по ситуации |
+| `flightwatch/` | мониторинг авиацен под поездки (6 воркфлоу; новый — VN3: Питер → Нячанг/Дананг, январь 2027) | в работе |
 | `ryzh-content/` | контент-холдинг Рыжа: ТГ-канал `@ryzh_trener` (разведка доноров → черновик с картинкой → апрув), связка с роликами `../ryzh-promo`, `sql/`, `tests/` | в работе |
 | `miraphone/` | клиент Мирафон: страница-радар `radar.html` | клиентский |
 | `popkorn/` | аналитика ТГ-канала POPKORN и конкурентов | разовый срез |
@@ -161,6 +161,7 @@ docker run --rm -v n8n-fitness_n8n_data:/data -v $PWD:/backup alpine \
 
 Google Safe Browsing пометил домен «обманные страницы» из-за публичной формы логина
 n8n. Теперь весь vhost за basic auth (`satisfy any`, без пароля с VPN `172.17.0.3`),
-публичны только `/webhook*/`, `/api/`, `/django-static/`, `/healthz`, `robots.txt`.
+публичны только `/webhook*/`, `/api/`, `/django-static/`, `/healthz`, `robots.txt`,
+а также MCP n8n (`/mcp-server/`, `/mcp-oauth/`, `/.well-known/oauth-*`) — там своя OAuth-авторизация.
 htpasswd — `/etc/letsencrypt/n8n-fitness.htpasswd` (единственный каталог хоста,
 смонтированный в nginx-контейнер). Не открывать UI n8n / Django admin наружу.

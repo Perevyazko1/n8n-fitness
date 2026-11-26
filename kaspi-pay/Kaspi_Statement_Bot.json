@@ -343,7 +343,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// Ответ в бот: только НОВЫЕ строки (inserted; старые INSERT вернул ради позиции). В траты идут покупки\n// и курсовая разница. Порядок — как в выписке (stmt_pos).\nconst rows = $input.all().map((i) => i.json).filter((r) => r.id && r.inserted === true)\n  .sort((a, b) => Number(a.stmt_pos) - Number(b.stmt_pos));\nconst p = $('Parse').first().json;\nconst sp = (n) => Math.round(Math.abs(Number(n))).toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ');\nconst cur = (c) => (c === 'VND' ? '₫' : c);\nconst dm = (d) => String(d).slice(8, 10) + '.' + String(d).slice(5, 7);\nconst period = p.period ? ` ${p.period}` : '';\n\nconst buys = rows.filter((r) => r.kind === 'purchase');\nconst spend = rows.filter((r) => r.kind === 'purchase' || r.kind === 'fx_diff');\nconst other = rows.length - spend.length;\nconst line = (r) => {\n  const refund = Number(r.amount_kzt) > 0 ? 'возврат ' : '';\n  const tail = [];\n  let head;\n  if (r.orig_currency) { head = `${sp(r.orig_amount)} ${cur(r.orig_currency)}`; tail.push(`≈ ${sp(r.amount_kzt)} ₸`); }\n  else head = `${sp(r.amount_kzt)} ₸`;\n  if (r.amount_rub != null) tail.push(`≈ ${sp(r.amount_rub)} ₽`);\n  return `${dm(r.op_date)} · ${refund}${head} (${tail.join(' ')}), ${r.merchant}`;\n};\n\nlet text;\nif (!rows.length) {\n  text = `Новых операций нет — всё из выписки${period} уже записано.`;\n} else {\n  const kzt = -spend.reduce((s, r) => s + Number(r.amount_kzt), 0);\n  const rub = -spend.reduce((s, r) => s + Number(r.amount_rub || 0), 0);\n  const MAX = 40;\n  const lines = buys.slice(0, MAX).map((r) => '• ' + line(r));\n  if (buys.length > MAX) lines.push(`… и ещё ${buys.length - MAX}`);\n  text = (buys.length ? `Записала из выписки${period} — ${buys.length} новых трат:\\n` + lines.join('\\n') + '\\n'\n                      : `Из выписки${period} новых трат нет.\\n`)\n    + (spend.length ? `Итого ≈ ${sp(rub)} ₽ (${sp(kzt)} ₸)${rub < 0 ? ' — в плюс' : ''}` : '')\n    + (spend.length > buys.length ? '\\n(с курсовой разницей)' : '')\n    + (other ? `\\nПереводы и пополнения: ${other} — записаны, в траты не входят.` : '');\n}\nif (p.check?.mismatch) text += `\\n\\n⚠️ Сверка не сошлась: покупки по выписке ${p.check.stated} ₸, разобрала ${p.check.parsed} ₸. Пришли выписку Claude.`;\nreturn [{ json: { text } }];\n"
+        "jsCode": "// Ответ в бот: только НОВЫЕ строки (inserted; старые INSERT вернул ради позиции). В траты идут покупки\n// и курсовая разница. Порядок — как в выписке (stmt_pos).\nconst rows = $input.all().map((i) => i.json).filter((r) => r.id && r.inserted === true)\n  .sort((a, b) => Number(a.stmt_pos) - Number(b.stmt_pos));\nconst p = $('Parse').first().json;\nconst sp = (n) => Math.round(Math.abs(Number(n))).toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ');\nconst cur = (c) => (c === 'VND' ? '₫' : c);\nconst dm = (d) => String(d).slice(8, 10) + '.' + String(d).slice(5, 7);\nconst period = p.period ? ` ${p.period}` : '';\n\nconst buys = rows.filter((r) => r.kind === 'purchase');\nconst spend = rows.filter((r) => r.kind === 'purchase' || r.kind === 'fx_diff');\nconst other = rows.length - spend.length;\nconst line = (r) => {\n  const refund = Number(r.amount_kzt) > 0 ? 'возврат ' : '';\n  const tail = [];\n  let head;\n  if (r.orig_currency) { head = `${sp(r.orig_amount)} ${cur(r.orig_currency)}`; tail.push(`≈ ${sp(r.amount_kzt)} ₸`); }\n  else head = `${sp(r.amount_kzt)} ₸`;\n  if (r.amount_rub != null) tail.push(`≈ ${sp(r.amount_rub)} ₽`);\n  return `${dm(r.op_date)} · ${refund}${head} (${tail.join(' ')}), ${r.merchant}`;\n};\n\nlet text;\nif (!rows.length) {\n  text = `Новых операций нет — всё из выписки${period} уже записано.`;\n} else {\n  const kzt = -spend.reduce((s, r) => s + Number(r.amount_kzt), 0);\n  const rub = -spend.reduce((s, r) => s + Number(r.amount_rub || 0), 0);\n  const MAX = 40;\n  const lines = buys.slice(0, MAX).map((r) => '• ' + line(r));\n  if (buys.length > MAX) lines.push(`… и ещё ${buys.length - MAX}`);\n  text = (buys.length ? `Записала из выписки${period} — ${buys.length} новых трат:\\n` + lines.join('\\n') + '\\n'\n                      : `Из выписки${period} новых трат нет.\\n`)\n    + (spend.length ? `Итого ≈ ${sp(rub)} ₽ (${sp(kzt)} ₸)${rub < 0 ? ' — в плюс' : ''}` : '')\n    + (spend.length > buys.length ? '\\n(с курсовой разницей)' : '')\n    + (other ? `\\nПереводы и пополнения: ${other} — записаны, в траты не входят.` : '');\n}\nif (p.check?.mismatch) text += `\\n\\n⚠️ Сверка не сошлась: покупки по выписке ${p.check.stated} ₸, разобрала ${p.check.parsed} ₸. Пришли выписку Claude.`;\n// Send Reply шлёт parse_mode HTML (по умолчанию нода n8n шлёт Markdown, и «Grab* A-…» / «_» ломали отправку).\nconst esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn [{ json: { text: esc(text) } }];\n"
       },
       "id": "ks-compose-reply",
       "name": "Compose Reply",
@@ -359,7 +359,8 @@
         "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
         "text": "={{ $json.text }}",
         "additionalFields": {
-          "appendAttribution": false
+          "appendAttribution": false,
+          "parse_mode": "HTML"
         }
       },
       "id": "ks-send-reply",
@@ -526,9 +527,10 @@
     {
       "parameters": {
         "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
-        "text": "=Не смогла разобрать выписку: {{ $json.reason }}",
+        "text": "=Не смогла разобрать выписку: {{ String($json.reason ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
         "additionalFields": {
-          "appendAttribution": false
+          "appendAttribution": false,
+          "parse_mode": "HTML"
         }
       },
       "id": "ks-send-error",
@@ -555,7 +557,8 @@
         "chatId": "={{ $('Telegram Trigger').first().json.message.chat.id }}",
         "text": "=Пришли PDF-выписку Kaspi Gold:\nKaspi → Kaspi Gold → Выписка → выбери период → Поделиться → этот бот.\nМожно присылать пересекающиеся периоды — уже записанное не задвоится.",
         "additionalFields": {
-          "appendAttribution": false
+          "appendAttribution": false,
+          "parse_mode": "HTML"
         }
       },
       "id": "ks-send-help",
@@ -576,6 +579,369 @@
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kaspi-mcp-read",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "ks-mcp-webhook",
+      "name": "MCP Read",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        900
+      ],
+      "webhookId": "8c1e4b2a-6d3f-4e7a-9b5c-2f1a7d9e0c64",
+      "notes": "Единый вход MCP Claude (у клиента может не быть выбора триггера). body.action нет или 'read' — чтение (Read Expenses), иначе запись: update | cash_add | cash_delete (форматы в MCP Write Params), неизвестное действие — ошибка. По HTTP ответ не отдаём (Immediately) — результат = выход последней ноды в исполнении (get_workflow_execution)."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "mcp1",
+              "leftValue": "={{ ($json.headers || {})['x-forwarded-for'] || ($json.headers || {})['x-real-ip'] || '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ks-mcp-guard",
+      "name": "Not From Internet?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        900
+      ],
+      "notes": "Публичный /webhook/ идёт через nginx — он всегда ставит X-Forwarded-For/X-Real-IP. MCP передаёт webhookData напрямую, без этих заголовков. Запрос из интернета тут обрывается, траты не читаются."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Параметры чтения трат для MCP Claude. Всё необязательное.\n// body: { from, to: 'YYYY-MM-DD' (по умолчанию — с 1-го числа текущего месяца по сегодня, время Вьетнама),\n//         card: '2956' | 'cash' | 'Яна' (номер или подпись карты), category: 'cafe' ...,\n//         q: поиск по продавцу/переводу/сети, all: true — плюс переводы/пополнения/снятия, limit: 1..2000 (500) }\nconst b = $json.body || {};\nconst now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));\nconst iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;\nconst isDate = (s) => typeof s === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(s);\nconst from = isDate(b.from) ? b.from : iso(new Date(now.getFullYear(), now.getMonth(), 1));\nconst to = isDate(b.to) ? b.to : iso(now);\nconst str = (v, max) => (typeof v === 'string' || typeof v === 'number') ? String(v).trim().slice(0, max) : '';\nlet limit = parseInt(b.limit, 10);\nif (!(limit >= 1)) limit = 500;\nlimit = Math.min(limit, 2000);\nconst all = b.all === true || b.all === 'true';\nreturn [{ json: { from, to, all, card: str(b.card, 40), category: str(b.category, 40).toLowerCase(), q: str(b.q, 80), limit } }];"
+      },
+      "id": "ks-mcp-params",
+      "name": "MCP Params",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        820
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH x AS (\n  SELECT e.id, e.op_date, e.card, COALESCE(c.label, e.card) AS who, e.kind, e.operation, e.merchant,\n         r.name_ru, NULLIF(r.brand, '') AS brand,\n         COALESCE(e.category, r.category, 'other') AS category,\n         COALESCE(e.exclude_budget, r.exclude_budget, false) AS excluded,\n         -e.amount_rub AS rub, -e.amount_kzt AS kzt, -e.orig_amount AS orig_amount, e.orig_currency, e.stmt_pos\n    FROM kaspi_expenses e\n    LEFT JOIN kaspi_merchant_rules r ON r.merchant_norm = kaspi_merchant_key(e.merchant, e.merchant_norm)\n    LEFT JOIN kaspi_cards c ON c.card = e.card\n   WHERE e.op_date BETWEEN $1::date AND $2::date\n     AND ($3::boolean OR e.kind IN ('purchase', 'fx_diff'))\n     AND ($4::text = '' OR e.card = $4::text OR lower(c.label) = lower($4::text))\n), f AS (\n  SELECT * FROM x\n   WHERE ($5::text = '' OR category = $5::text)\n     AND ($6::text = '' OR merchant ILIKE '%' || $6::text || '%' OR name_ru ILIKE '%' || $6::text || '%'\n          OR brand ILIKE '%' || $6::text || '%')\n), s AS (SELECT * FROM f WHERE kind IN ('purchase', 'fx_diff'))\nSELECT json_build_object(\n  'note', 'Траты положительные (покупка = +). total_rub — покупки + курсовая разница; in_budget_rub — без трат «вне лимита». Рубли по курсу ЦБ на день загрузки выписки.',\n  'categories', '{\"shops\":\"Магазины и продукты\",\"cafe\":\"Кафе и рестораны\",\"transport\":\"Транспорт\",\"fun\":\"Развлечения\",\"housing\":\"Жильё и связь\",\"subs\":\"Подписки и сервисы\",\"health\":\"Здоровье\",\"other\":\"Прочее\"}'::json,\n  'from', $1::date, 'to', $2::date,\n  'filters', json_build_object('card', $4::text, 'category', $5::text, 'q', $6::text, 'all', $3::boolean),\n  'total_rub', (SELECT round(COALESCE(sum(rub), 0), 2) FROM s),\n  'in_budget_rub', (SELECT round(COALESCE(sum(rub) FILTER (WHERE NOT excluded), 0), 2) FROM s),\n  'total_kzt', (SELECT round(COALESCE(sum(kzt), 0), 2) FROM s),\n  'count', (SELECT count(*) FROM f),\n  'last_op_date', (SELECT max(op_date) FROM kaspi_expenses WHERE card <> 'cash'),\n  'by_category', (SELECT COALESCE(json_agg(t ORDER BY t.rub DESC), '[]') FROM\n                   (SELECT category, round(sum(rub), 2) AS rub, count(*) AS n FROM s GROUP BY 1) t),\n  'by_card', (SELECT COALESCE(json_agg(t ORDER BY t.rub DESC), '[]') FROM\n               (SELECT card, who, round(sum(rub), 2) AS rub, count(*) AS n FROM s GROUP BY 1, 2) t),\n  'by_day', (SELECT COALESCE(json_agg(t ORDER BY t.day), '[]') FROM\n              (SELECT op_date AS day, round(sum(rub), 2) AS rub, count(*) AS n FROM s GROUP BY 1) t),\n  'items', (SELECT COALESCE(json_agg(json_build_object(\n                'id', id, 'date', op_date, 'who', who, 'card', card, 'kind', kind, 'operation', operation,\n                'merchant', merchant, 'name_ru', name_ru, 'brand', brand, 'category', category,\n                'excluded', excluded, 'rub', rub, 'kzt', kzt, 'orig_amount', orig_amount, 'orig_currency', orig_currency)\n              ORDER BY op_date DESC, stmt_pos NULLS LAST, id), '[]')\n              FROM (SELECT * FROM f ORDER BY op_date DESC, stmt_pos NULLS LAST, id LIMIT $7::int) l),\n  'truncated', (SELECT count(*) FROM f) > $7::int\n) AS result;",
+        "options": {
+          "queryReplacement": "={{ [$json.from, $json.to, $json.all, $json.card, $json.category, $json.q, $json.limit] }}"
+        }
+      },
+      "id": "ks-mcp-read",
+      "name": "Read Expenses",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        820
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1Vpr6VdwzI4rfpHh",
+          "name": "PG"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Запись от MCP Claude. Ошибка ввода → throw (исполнение падает с понятным текстом).\n// Категории — как в Django (backend/fitness/kaspi.py CATEGORIES), держать одинаковыми.\nconst CATS = ['shops', 'cafe', 'transport', 'fun', 'housing', 'subs', 'health', 'other'];\nconst b = $json.body || {};\nconst fail = (m) => { throw new Error(m); };\nconst vn = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));\nconst iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;\nconst id = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) fail(`bad id: ${v}`); return n; };\nconst bool = (v, what) => { if (typeof v !== 'boolean') fail(`${what} must be true/false`); return v; };\n\nif (b.action === 'update') {\n  // updates: [{ id, category?, excluded?, scope?: 'expense' (только эта трата) | 'merchant' (правило продавца:\n  //   все прошлые и будущие траты, ручные правки этих полей у его трат снимаются) }]\n  const list = Array.isArray(b.updates) ? b.updates : [];\n  if (!list.length || list.length > 500) fail('updates: 1..500 items');\n  const rows = list.map((u, ord) => {\n    const setCat = u.category !== undefined && u.category !== null;\n    const setExc = u.excluded !== undefined && u.excluded !== null;\n    if (!setCat && !setExc) fail(`id ${u.id}: nothing to update (category / excluded)`);\n    if (setCat && !CATS.includes(u.category)) fail(`id ${u.id}: bad category ${u.category}, allowed: ${CATS.join(', ')}`);\n    const scope = u.scope || 'expense';\n    if (!['expense', 'merchant'].includes(scope)) fail(`id ${u.id}: scope must be expense | merchant`);\n    return { id: id(u.id), set_cat: setCat, category: setCat ? u.category : null,\n             set_exc: setExc, excluded: setExc ? bool(u.excluded, 'excluded') : null, scope, ord };\n  });\n  return [{ json: { action: 'update', rows: JSON.stringify(rows) } }];\n}\n\nif (b.action === 'cash_add') {\n  // { amount > 0, currency: 'VND' | 'RUB', merchant, category, date?: 'YYYY-MM-DD' (сегодня по Вьетнаму),\n  //   excluded?: false, key?: строка-идемпотентность (повтор с тем же key не создаст дубль) }\n  const date = b.date === undefined ? iso(vn) : String(b.date);\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) fail('date: YYYY-MM-DD');\n  const days = (new Date(iso(vn)) - new Date(date)) / 864e5;\n  if (!(days >= 0 && days <= 366)) fail('date: not in the future and not older than a year');\n  const amount = Math.round(Number(String(b.amount ?? '').replace(/\\s/g, '').replace(',', '.')) * 100) / 100;\n  if (!(amount > 0 && amount < 1e9)) fail('amount must be > 0');\n  const currency = String(b.currency || '').toUpperCase();\n  if (!['VND', 'RUB'].includes(currency)) fail('currency: VND | RUB');\n  const category = b.category === undefined ? 'other' : b.category;\n  if (!CATS.includes(category)) fail(`bad category ${category}, allowed: ${CATS.join(', ')}`);\n  const excluded = b.excluded === undefined ? false : bool(b.excluded, 'excluded');\n  const merchant = String(b.merchant || '').split(/\\s+/).filter(Boolean).join(' ').slice(0, 120) || 'Наличные';\n  const mnorm = merchant.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim() || 'наличные';\n  const key = b.key === undefined ? '' : String(b.key).slice(0, 80);\n  return [{ json: { action: 'cash_add', date, amount, currency, merchant, mnorm, category, excluded, key } }];\n}\n\nif (b.action === 'cash_delete') {\n  // { id } — удалить можно только наличные (строки выписки вернулись бы со следующей выпиской)\n  return [{ json: { action: 'cash_delete', id: id(b.id) } }];\n}\n\n// Недельный бюджет — логика и валидация в Django (backend/fitness/budget.py), сюда только маршрут.\nconst BUDGET = [\"settings_get\", \"settings_set\", \"recurring_list\", \"recurring_add\", \"recurring_update\", \"recurring_delete\", \"payment_done\", \"reserve_commit\", \"reserve_undo\", \"balance_set\", \"balance_delete\", \"income_add\", \"income_delete\", \"transfer_add\", \"transfer_delete\", \"week_summary\", \"reconcile\", \"week_close\"];\nif (BUDGET.includes(b.action)) {\n  const { action, ...rest } = b;\n  return [{ json: { action: 'budget', name: action, body: rest } }];\n}\n\nfail(`unknown action \"${b.action}\": read (or no action) | update | cash_add | cash_delete | ${BUDGET.join(' | ')}`);"
+      },
+      "id": "ks-mcp-wparams",
+      "name": "MCP Write Params",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        1100
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "sw-update",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "update",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "update"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "sw-cash_add",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "cash_add",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "cash_add"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "sw-cash_delete",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "cash_delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "cash_delete"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "sw-budget",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "budget",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "budget"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ks-mcp-wswitch",
+      "name": "Write Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        1100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH u AS (\n  SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(id bigint, set_cat boolean, category text, set_exc boolean,\n                                                    excluded boolean, scope text, ord int)\n), j AS (\n  SELECT u.*, kaspi_merchant_key(e.merchant, e.merchant_norm) AS mkey FROM u JOIN kaspi_expenses e ON e.id = u.id\n), m AS (                      -- правило продавца: при повторе одного продавца побеждает последний пункт\n  SELECT DISTINCT ON (mkey) * FROM j WHERE scope = 'merchant' ORDER BY mkey, ord DESC\n), one AS (\n  SELECT DISTINCT ON (id) * FROM j WHERE scope = 'expense' ORDER BY id, ord DESC\n), rules AS (                  -- как expense_update(apply_to_merchant) в Django: source = manual, автоматика не тронет\n  INSERT INTO kaspi_merchant_rules (merchant_norm, category, exclude_budget, source, updated_at)\n  SELECT m.mkey, CASE WHEN m.set_cat THEN m.category ELSE r.category END,\n         CASE WHEN m.set_exc THEN m.excluded ELSE COALESCE(r.exclude_budget, false) END, 'manual', now()\n    FROM m LEFT JOIN kaspi_merchant_rules r ON r.merchant_norm = m.mkey\n  ON CONFLICT (merchant_norm) DO UPDATE SET category = EXCLUDED.category, exclude_budget = EXCLUDED.exclude_budget,\n         source = 'manual', updated_at = now()\n  RETURNING merchant_norm\n), clr AS (                    -- траты продавца начинают жить по правилу (кроме тех, что правятся поштучно тут же)\n  UPDATE kaspi_expenses e SET category = CASE WHEN m.set_cat THEN NULL ELSE e.category END,\n                              exclude_budget = CASE WHEN m.set_exc THEN NULL ELSE e.exclude_budget END\n    FROM m\n   WHERE kaspi_merchant_key(e.merchant, e.merchant_norm) = m.mkey AND e.id NOT IN (SELECT id FROM one)\n  RETURNING e.id\n), upd AS (\n  UPDATE kaspi_expenses e SET category = CASE WHEN one.set_cat THEN one.category ELSE e.category END,\n                              exclude_budget = CASE WHEN one.set_exc THEN one.excluded ELSE e.exclude_budget END\n    FROM one WHERE e.id = one.id\n  RETURNING e.id\n)\nSELECT json_build_object(\n  'action', 'update', 'requested', (SELECT count(*) FROM u),\n  'not_found_ids', (SELECT COALESCE(json_agg(id), '[]') FROM u WHERE id NOT IN (SELECT id FROM j)),\n  'merchant_rules', (SELECT COALESCE(json_agg(merchant_norm), '[]') FROM rules),\n  'expenses_following_rule', (SELECT count(*) FROM clr),\n  'expenses_updated', (SELECT count(*) FROM upd)\n) AS result;",
+        "options": {
+          "queryReplacement": "={{ [$json.rows] }}"
+        }
+      },
+      "id": "ks-mcp-update",
+      "name": "Update Expenses",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        980
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1Vpr6VdwzI4rfpHh",
+          "name": "PG"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH r AS (            -- последний курс ЦБ из кэша (его пополняют выписки и Mini App)\n  SELECT * FROM kaspi_fx_rates ORDER BY day DESC LIMIT 1\n), v AS (\n  SELECT r.day, r.kzt_rub,\n         CASE WHEN $3::text = 'RUB' THEN $2::numeric ELSE round($2::numeric * r.vnd_rub, 2) END AS rub\n    FROM r WHERE $3::text = 'RUB' OR r.vnd_rub IS NOT NULL\n), ins AS (\n  INSERT INTO kaspi_expenses (card, op_date, kind, operation, merchant, merchant_norm, amount_kzt, orig_amount,\n         orig_currency, amount_rub, rate_day, kzt_rub, occ, dedup_key, category, exclude_budget)\n  SELECT 'cash', $1::date, 'purchase', 'Наличные', $4::text, $5::text, -round(v.rub / v.kzt_rub, 2), -$2::numeric,\n         $3::text, -v.rub, v.day, v.kzt_rub, 0,\n         'cash|' || CASE WHEN $8::text <> '' THEN 'mcp|' || $8::text ELSE gen_random_uuid()::text END,\n         $6::text, $7::boolean\n    FROM v\n  ON CONFLICT (dedup_key) DO NOTHING\n  RETURNING id, op_date, amount_rub, rate_day\n)\nSELECT json_build_object(\n  'action', 'cash_add', 'ok', EXISTS (SELECT 1 FROM ins),\n  'id', (SELECT id FROM ins), 'date', (SELECT op_date FROM ins), 'rub', (SELECT -amount_rub FROM ins),\n  'rate_day', (SELECT rate_day FROM ins),\n  'error', CASE WHEN EXISTS (SELECT 1 FROM ins) THEN NULL\n                WHEN NOT EXISTS (SELECT 1 FROM v) THEN 'no_rate (нет курса ЦБ для этой валюты в кэше)'\n                ELSE 'duplicate_key (трата с этим key уже записана)' END\n) AS result;",
+        "options": {
+          "queryReplacement": "={{ [$json.date, $json.amount, $json.currency, $json.merchant, $json.mnorm, $json.category, $json.excluded, $json.key] }}"
+        }
+      },
+      "id": "ks-mcp-cashadd",
+      "name": "Add Cash",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        1120
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1Vpr6VdwzI4rfpHh",
+          "name": "PG"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH del AS (\n  DELETE FROM kaspi_expenses WHERE id = $1::bigint AND card = 'cash' RETURNING id, op_date, merchant, -amount_rub AS rub\n)\nSELECT json_build_object('action', 'cash_delete', 'ok', EXISTS (SELECT 1 FROM del),\n  'deleted', (SELECT row_to_json(del) FROM del),\n  'error', CASE WHEN NOT EXISTS (SELECT 1 FROM del) THEN 'not_found (или это не наличные — строки выписки удалять нельзя)' END\n) AS result;",
+        "options": {
+          "queryReplacement": "={{ [$json.id] }}"
+        }
+      },
+      "id": "ks-mcp-cashdel",
+      "name": "Delete Cash",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        1260
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1Vpr6VdwzI4rfpHh",
+          "name": "PG"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "mcpact1",
+              "leftValue": "={{ String(($json.body || {}).action ?? '').trim() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "mcpact2",
+              "leftValue": "={{ String(($json.body || {}).action ?? '').trim() }}",
+              "rightValue": "read",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "ks-mcp-isread",
+      "name": "Is Read?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        900
+      ],
+      "notes": "Нет action или 'read' → чтение. Любое другое → ветка записи (там неизвестное действие падает с ошибкой, а не читает молча)."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://fitness-api:8001/api/kaspi-bot/{{ $json.name }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": false
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "ks-mcp-budget",
+      "name": "Budget API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        1400
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "63SYGxUVPB6pDz0y",
+          "name": "X-Cron-Secret"
+        }
+      },
+      "notes": "Недельный бюджет: все budget-действия → Django fitness-api /api/kaspi-bot/<action> (X-Cron-Secret). Ответ {ok, …} / {ok:false, error} — never error, чтобы ошибка валидации доходила до Claude читаемой."
     }
   ],
   "connections": {
@@ -822,6 +1188,101 @@
         [
           {
             "node": "Save Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP Read": {
+      "main": [
+        [
+          {
+            "node": "Not From Internet?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Not From Internet?": {
+      "main": [
+        [
+          {
+            "node": "Is Read?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "MCP Params": {
+      "main": [
+        [
+          {
+            "node": "Read Expenses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP Write Params": {
+      "main": [
+        [
+          {
+            "node": "Write Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Action": {
+      "main": [
+        [
+          {
+            "node": "Update Expenses",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add Cash",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Delete Cash",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Budget API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Read?": {
+      "main": [
+        [
+          {
+            "node": "MCP Params",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "MCP Write Params",
             "type": "main",
             "index": 0
           }

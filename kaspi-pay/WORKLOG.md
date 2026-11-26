@@ -155,4 +155,70 @@ n8n разбирает и пишет в Postgres → ответ в бот, ит�
   n8n не менялся; GPT-ветка категорий будет видеть и названия наличных — безвредно (категория у них ручная).
   Проверено на чистом Postgres 16 + Django в контейнере: schema.sql ×2, VND/RUB, ошибки 400/403, summary/фильтр,
   удаление. Страница в браузере не открывалась (синтаксис JS проверен).
-  Применить: schema.sql на сервере → деплой api.
+  Применено на проде 2026-11-19 (schema.sql + деплой api), пользователь проверил — работает.
+- 2026-11-19: `Send Reply` падал «can't parse entities … byte offset 137»: Telegram-нода n8n без явного
+  parse_mode шлёт Markdown, а `*`/`_` в названиях продавцов (`Grab* A-…`) открывали незакрытую сущность —
+  трата записана, ответа нет. Все три Send-ноды → `parse_mode: HTML`, текст экранируется (`& < >`) в
+  `Compose Reply` и в выражении `Send Error`. Применить: переимпорт `Kaspi_Statement_Bot.json`.
+  Вероятная причина «автоматика категорий на проде ни разу не отработала»: ветка категорий идёт ПОСЛЕ
+  `Send Reply` (`Send Reply → Uncategorized`), без onError — падал ответ, падала и ветка. После переимпорта
+  переслать выписку и проверить в Executions, что дошло до `Save Rules`. Не сделано (предложено): onError
+  continue на `Send Reply`, чтобы сбой ответа не блокировал категории.
+  Проверено только по diff, на выписке не прогонялось.
+- 2026-11-25: чтение трат для MCP Claude (коннектор n8n подключён 25.11, см. корневой WORKLOG). В `Kaspi_Statement_Bot`
+  отдельная ветка: `MCP Read` (Webhook POST `/webhook/kaspi-mcp-read`, ответ Immediately — по HTTP данных не отдаёт)
+  → `Not From Internet?` (пусто в X-Forwarded-For/X-Real-IP: nginx их ставит всегда, MCP передаёт webhookData
+  напрямую без них — запрос из интернета обрывается) → `MCP Params` → `Read Expenses` (один SQL → один JSON).
+  Вызов: `execute_workflow`, executionMode `production`, triggerNodeName `MCP Read`,
+  inputs `{type:"webhook", webhookData:{method:"POST", body:{from, to, card, category, q, all, limit}}}` — всё
+  необязательно, по умолчанию текущий месяц по Вьетнаму, только покупки + курсовая разница. `card` — номер, `cash`
+  или подпись («Яна»). Результат — из `get_workflow_execution`, выход `Read Expenses`: итоги (total_rub,
+  in_budget_rub, total_kzt), by_category/by_card/by_day, items (до limit, траты со знаком «+»), truncated.
+  Категория/«вне лимита» — как в Mini App (правка траты > правило продавца). execute_workflow с выбором триггера —
+  n8n ≥ 2.36. Не проверено: применяет ли MCP header auth вебхука (поэтому её нет, защита — проверка заголовков).
+  Проверено: SQL на чистом Postgres 16 со schema.sql и фикстурами (фильтры карта по подписи, категория+поиск, all,
+  limit/truncated), `MCP Params` через node. В n8n не импортировано, через MCP не вызывалось.
+  Применить: переимпорт `Kaspi_Statement_Bot.json` → опубликовать → Settings воркфлоу → «Available in MCP».
+- 2026-11-26: запись от MCP Claude: правка категорий / «вне лимита» и наличные. Повторная выписка правки НЕ затирает:
+  `Insert Ops` на конфликте трогает только `stmt_pos`, `Save Rules` не трогает `source = 'manual'` — проверено
+  прогоном настоящих SQL этих нод после правок. Ветка: `MCP Write` (Webhook POST `/webhook/kaspi-mcp-write`,
+  Immediately) → `Write Not From Internet?` (та же проверка заголовков) → `MCP Write Params` (валидация, ошибка =
+  throw) → `Write Action` (Switch) → `Update Expenses` | `Add Cash` | `Delete Cash`. triggerNodeName `MCP Write`.
+  - `update`: `updates: [{id, category?, excluded?, scope: expense|merchant}]`, до 500 за вызов. expense — правка одной
+    траты (`kaspi_expenses.category/exclude_budget`), merchant — правило продавца `source = manual` + сброс ручных правок
+    этих полей у его трат (как `expense_update(apply_to_merchant)` в Django). Ответ: not_found_ids, merchant_rules, счётчики.
+  - `cash_add`: `{amount, currency: VND|RUB, merchant, category, date?, excluded?, key?}` — как `cash_add` в Django, но курс
+    только из кэша `kaspi_fx_rates` (ЦБ сам не дёргает). `key` → `dedup_key = cash|mcp|key`, повтор не создаёт дубль.
+  - `cash_delete`: `{id}`, только `card = 'cash'`.
+  - Коды категорий продублированы в `MCP Write Params` и в ответе `Read Expenses` (`categories`) — держать как
+    `CATEGORIES` в `backend/fitness/kaspi.py`.
+  Проверено на чистом Postgres 16: update (merchant + expense + несуществующий id), cash_add VND/RUB/повтор key,
+  cash_delete строки выписки → отказ, затем повторная выписка (Insert Ops + Save Rules) — правки на месте; Params через node.
+  В n8n не импортировано: не проверены Switch и передача параметров массивом (`queryReplacement`) в живой ноде.
+- 2026-11-26 (2): у MCP-клиента десктопного Claude нет выбора триггера — n8n всегда брал первый вебхук (`MCP Read`),
+  запись была недостижима (проверено его пробой `noop_probe` — ушло в чтение). Теперь ОДИН вход: вебхук `MCP Write`
+  и его guard удалены, после `Not From Internet?` стоит `Is Read?`: нет `body.action` или `read` → чтение, иначе →
+  `MCP Write Params` (неизвестное действие = ошибка с перечнем, а не тихое чтение). Форматы действий прежние.
+- 2026-11-27: недельный бюджет — регулярные платежи, копилки, доходы, переводы между своими счетами, сверка остатков,
+  «пятая пятница», цель «Подушка». Решения пользователя: лимит авто из зарплаты + ручной поверх; взнос в копилку
+  фиксируется кнопкой «Отложено»; сверка «начало недели → ожидаемый конец → факт → закрыть неделю», листать недели и
+  смотреть интервал; валюты: банк зарплаты ₽, наличные ₫, Kaspi ₸.
+  - Логика ОДНА — Django `backend/fitness/budget.py` (`ACTIONS`). Mini App → `/api/kaspi/budget/<action>` (initData),
+    n8n → `http://fitness-api:8001/api/kaspi-bot/<action>` (X-Cron-Secret, credential `X-Cron-Secret` 63SYGxUVPB6pDz0y).
+    В воркфлоу: `MCP Write Params` пропускает budget-действия как `{action:'budget', name, body}` → `Write Action`
+    (выход budget) → HTTP `Budget API` (never error: `{ok:false,error}` доходит до Claude). Валидация — только в Django.
+  - SQL: `sql/2026-11-27_budget.sql` (идемпотентный, сиды 5 платежей) / `sql/2026-11-27_budget_down.sql` (только budget_*).
+    Сиды monthly — следующий срок в декабре (считаем, что ноябрьские оплачены; иначе поправить next_date).
+  - Взнос = ceil((сумма − накоплено) / пятниц до срока), будущие недели — симуляция. Накоплено = deposit − payout, не ниже 0.
+    Пятая пятница: week_start.day ≥ 29, лимит = `min_life_limit_rub`, остальное после копилок → подушка.
+    Виджет лимита (`kaspi.budget_status`): нет ручного лимита на сегодня и записана зарплата недели → лимит недели
+    `source: auto`. Остаток = на НАЧАЛО дня; конец недели = начало следующей пятницы. Сверка Kaspi-карты: строки выписки
+    кроме topup/withdrawal (их заменяют budget_transfers, иначе двойной счёт), переводы людям — расход.
+  - Mini App: разделы Траты / Неделя / Сверка / Платежи (+ настройки внизу «Платежей»).
+  - Проверено: миграция ×2 → down → up на чистом Postgres 16; `budget.py` в контейнере Django — 40 проверок (взносы
+    27.11 = 2500/1600/3600/3750/4200, догон, сдвиг 31-го и biweekly, идемпотентность key, пятая пятница 29.01.2027,
+    авто/ручной лимит в виджете, сверка с переводом salary→Kaspi и снятием в наличные, mismatch, kaspi_expenses не
+    изменились, middleware 403/200/400/401, страница отдаётся). Страница в браузере НЕ открывалась (синтаксис JS проверен).
+  - Применить: `2026-11-27_budget.sql` на сервере → деплой api → переимпорт `Kaspi_Statement_Bot.json` (у ноды Budget API
+    проверить credential X-Cron-Secret). Потом через MCP: week_summary; balance_set/income_add с key `claude-probe-…` →
+    balance_delete/income_delete.

@@ -1,0 +1,2679 @@
+{
+  "name": "Fitness_Bot_FlightWatch_VN3",
+  "description": "Питер → Нячанг/Дананг и соседние города, вылет январь 2027: один билет и две брони через Ханой/Хошимин/Астану/Алматы",
+  "active": false,
+  "isArchived": false,
+  "nodes": [
+    {
+      "id": "9ce086d9-a911-4898-beb1-32adb013b8ba",
+      "name": "Every 10 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */10 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f7a5f0e1-bca0-41dd-b355-3ba97879233a",
+      "name": "TP Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Запросы в Travelpayouts: Питер -> побережье центрального Вьетнама, вылет 01–31.01.2027.\n// Куда: Нячанг и соседи (Туихоа, Куинён, Далат), Дананг и соседи (Хюэ, Чулай).\n// Как: одним билетом (through) и двумя бронями через хаб (self):\n//   • Ханой / Хошимин — Питер -> хаб + внутренний VietJet/Vietnam Airlines до моря;\n//   • Астана / Алматы — Питер -> Казахстан + рейс во Вьетнам (только Нячанг и Дананг).\n// Разведка 23.11.2026 (живой tutu): одним билетом 41–46 тыс., через Ханой 31 + 4–6 тыс.;\n// через Казахстан в январе прямых в Нячанг нет (SCAT из Алматы — 70–80 тыс.), но\n// прямые там появляются и пропадают, поэтому хабы оставлены.\n//\n// ВАЖНО про коды: TP отвечает ГОРОДСКИМИ кодами (CXR -> NHA). В списках — то, что API ОТДАЁТ.\nconst ORIGIN = 'LED';\nconst MONTH = '2027-01';\nconst MONTHS_B = ['2027-01', '2027-02'];    // второе плечо: стыковка до 72 ч уводит в февраль\nconst DST = ['NHA', 'TBB', 'UIH', 'DLI', 'DAD', 'HUI', 'VCL'];\nconst VN_HUBS = ['HAN', 'SGN'];             // внутренние рейсы — всегда прямые\nconst KZ_HUBS = ['NQZ', 'ALA'];\nconst KZ_DST = ['NHA', 'DAD'];\n\nconst out = [];\n// 1. одним билетом: прямых из Питера во Вьетнам нет, direct=true не спрашиваем\nfor (const d of DST) out.push({ json: { origin: ORIGIN, destination: d, leg: 'through', month: MONTH, direct: 'false' } });\n// 2. первое плечо связки: Питер -> хаб; с direct=true отдельно, иначе дешёвый рейс\n//    с пересадкой на ту же дату прячет прямой (SCAT в Астану)\nfor (const direct of ['false', 'true']) for (const h of [...VN_HUBS, ...KZ_HUBS]) {\n  out.push({ json: { origin: ORIGIN, destination: h, leg: 'legA', month: MONTH, direct } });\n}\n// 3. второе плечо: хаб -> побережье\nfor (const m of MONTHS_B) {\n  for (const h of VN_HUBS) for (const d of DST) out.push({ json: { origin: h, destination: d, leg: 'legB', month: m, direct: 'true' } });\n  for (const direct of ['false', 'true']) for (const h of KZ_HUBS) for (const d of KZ_DST) {\n    out.push({ json: { origin: h, destination: d, leg: 'legB', month: m, direct } });\n  }\n}\nreturn out;   // 7 + 8 + 2 × (14 + 8) = 59 запросов за прогон"
+      }
+    },
+    {
+      "id": "8dc47f16-4183-4638-a3f3-004355c4dd25",
+      "name": "Travelpayouts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        0
+      ],
+      "parameters": {
+        "url": "https://api.travelpayouts.com/aviasales/v3/prices_for_dates",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "origin",
+              "value": "={{ $json.origin }}"
+            },
+            {
+              "name": "destination",
+              "value": "={{ $json.destination }}"
+            },
+            {
+              "name": "departure_at",
+              "value": "={{ $json.month }}"
+            },
+            {
+              "name": "currency",
+              "value": "rub"
+            },
+            {
+              "name": "one_way",
+              "value": "true"
+            },
+            {
+              "name": "direct",
+              "value": "={{ $json.direct || 'false' }}"
+            },
+            {
+              "name": "sorting",
+              "value": "price"
+            },
+            {
+              "name": "market",
+              "value": "ru"
+            },
+            {
+              "name": "limit",
+              "value": "1000"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 400
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "F6BXX0xCsKy7qfoO",
+          "name": "Travelpayouts"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f545bfa4-00c6-4deb-b432-21636aa6b848",
+      "name": "TP History Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        860,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Архив цен Travelpayouts — «дёшево сейчас или нет» по сквозным маршрутам и по первому\n// плечу до хабов. Медиану по связке из двух броней никто не считает.\n// Эндпоинт — /v2/prices/latest; /v1/prices/calendar не использовать: он отдаёт цены\n// туда-обратно и игнорирует запрошенный месяц (проверено 17.08.2026).\nconst YEAR_START = '2026-06-01';\nconst PAIRS = [['LED', 'NHA'], ['LED', 'DAD'], ['LED', 'HAN'], ['LED', 'SGN'], ['LED', 'NQZ']];\n\nreturn PAIRS.map(([origin, destination]) => ({ json: {\n  key: `${origin}-${destination}`, kind: 'latest',\n  url: 'https://api.travelpayouts.com/v2/prices/latest',\n  qs: {\n    origin, destination, currency: 'rub',\n    period_type: 'year', beginning_of_period: YEAR_START,\n    group_by: 'dates', one_way: 'true', sorting: 'price',\n    page: '1', limit: '1000', show_to_affiliates: 'false',\n  },\n} }));"
+      }
+    },
+    {
+      "id": "06bc4c07-9181-42c8-a589-3bcae129af9b",
+      "name": "TP History",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1080,
+        0
+      ],
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify($json.qs) }}",
+        "options": {
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 400
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "F6BXX0xCsKy7qfoO",
+          "name": "Travelpayouts"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "7e66178b-fbd7-477f-b88e-6ac5a982a1e4",
+      "name": "Aggregate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ===== Питер -> побережье центрального Вьетнама, вылет 01–31.01.2027 =====\n// Два «региона», по сообщению на каждый:\n//   nha — Нячанг и соседи: Туихоа (~120 км), Куинён (~220 км), Далат (~140 км, горы);\n//   dad — Дананг и соседи: Хюэ (~100 км), Чулай (~120 км).\n// На каждый пункт считаем:\n//   through — один билет, как продаёт рынок;\n//   self    — две брони через хаб: Ханой/Хошимин + внутренний рейс, либо Астана/Алматы + рейс во Вьетнам.\n// Цена везде ПОЛНАЯ от Питера. Время — от вылета из Пулково до посадки у моря.\n//\n// ВАЖНО про коды: TP отвечает ГОРОДСКИМИ кодами (CXR -> NHA). В списках — то, что API ОТДАЁТ.\nconst SUF = ''; // '' для крона, ' Cmd' для ветки команды\n\nconst WINDOW = { min: '2027-01-01', max: '2027-01-31' };\nconst LEGB_MAX = '2027-02-03';  // WINDOW.max + 72 ч: самая длинная стыковка (Алматы)\nconst ORIGIN = 'LED';\nconst GROUP = { NHA: 'nha', TBB: 'nha', UIH: 'nha', DLI: 'nha', DAD: 'dad', HUI: 'dad', VCL: 'dad' };\nconst GROUPS = {\n  nha: { title: 'Нячанг и рядом', main: 'NHA' },\n  dad: { title: 'Дананг и рядом', main: 'DAD' },\n};\nconst DST = Object.keys(GROUP);\n// Правила хабов. Брони отдельные: в Ханое/Хошимине — паспортный контроль, получить багаж,\n// перейти из международного терминала во внутренний и сдать заново — 4 ч минимум.\n// В Алматы у пользователя есть где бесплатно пожить, там стыковка до 72 ч и ночёвка не минус.\nconst HUB = {\n  HAN: { min: 4, max: 24, dst: DST, maxTr: 0 },\n  SGN: { min: 4, max: 24, dst: DST, maxTr: 0 },\n  NQZ: { min: 4, max: 48, dst: ['NHA', 'DAD'], maxTr: 1 },\n  ALA: { min: 4, max: 72, dst: ['NHA', 'DAD'], maxTr: 1, freeStay: true },\n};\nconst HUBS = Object.keys(HUB);\nconst OVERNIGHT_H = 12;     // стыковка дольше — нужна ночёвка\nconst FAST_H = 22;          // «⚡ быстро»: от Пулково до моря не дольше, ч\nconst MAX_TRIP_H = 48;      // дольше — не вариант вовсе (в выдаче бывают маршруты на 90 ч)\nconst MAX_THROUGH_TR = 2;   // один билет с 3 пересадками — тоже не вариант\nconst ASSUMED_LEG_H = 10;   // если TP не дал длительность первого плеча\nconst ASSUMED_DOM_H = 2;    // …и внутреннего\n\n// Коды, которые TP отдаёт не так, как мы спрашиваем.\nconst NORM = { CXR: 'NHA' };\nconst norm = c => NORM[c] || c;\n\nconst AIRLINES = {\n  SU: 'Аэрофлот', DP: 'Победа', S7: 'S7', U6: 'Уральские', WZ: 'Red Wings', '5N': 'Smartavia',\n  N4: 'Nordwind', FV: 'Россия', EK: 'Emirates', FZ: 'flydubai', EY: 'Etihad', QR: 'Qatar',\n  TK: 'Turkish', PC: 'Pegasus', HY: 'Uzbekistan', KC: 'Air Astana', DV: 'SCAT', FS: 'FlyArystan',\n  VJ: 'VietJet', VN: 'Vietnam Airlines', QH: 'Bamboo', VU: 'Vietravel', CZ: 'China Southern',\n  MU: 'China Eastern', CA: 'Air China', '3U': 'Sichuan', HU: 'Hainan', ZH: 'Shenzhen',\n  MF: 'Xiamen', TG: 'Thai Airways', FD: 'Thai AirAsia', XJ: 'Thai AirAsia X', AK: 'AirAsia',\n  D7: 'AirAsia X', MH: 'Malaysia Airlines', OD: 'Batik Air', SQ: 'Singapore', TR: 'Scoot',\n  '7C': 'Jeju Air', KE: 'Korean Air', OZ: 'Asiana', CX: 'Cathay Pacific', HX: 'Hong Kong Airlines',\n  AI: 'Air India', '6E': 'IndiGo', G9: 'Air Arabia', J2: 'AZAL', IQ: 'Qazaq Air', QB: 'Qanot Sharq',\n  C6: 'Centrum Air', JL: 'JAL', NH: 'ANA',\n};\nconst CITY = {\n  LED: 'Питер', HAN: 'Ханой', SGN: 'Хошимин', NQZ: 'Астана', ALA: 'Алматы',\n  NHA: 'Нячанг', TBB: 'Туихоа', UIH: 'Куинён', DLI: 'Далат', DAD: 'Дананг', HUI: 'Хюэ', VCL: 'Чулай',\n};\nconst name = c => CITY[c] || c;\n// винительный падеж — для фразы «через …», иначе получается «через Астана»\nconst VIA = { NQZ: 'Астану' };\nconst via = c => VIA[c] || name(c);\n\nconst inDepart = d => Boolean(d && d >= WINDOW.min && d <= WINDOW.max);\nconst inLegB = d => Boolean(d && d >= WINDOW.min && d <= LEGB_MAX);\nconst hours = ms => ms / 3600000;\nconst r1 = x => Math.round(x * 10) / 10;\n\n// --- 1. Разбор ответов Travelpayouts -----------------------------------------\nconst offers = [];\ntry {\n  for (const item of $('Travelpayouts' + SUF).all()) {\n    const r = item.json || {};\n    if (r.success === false) continue;\n    const rows = Array.isArray(r.data) ? r.data : (Array.isArray(r) ? r : []);\n    for (const t of rows) {\n      const depart_at = String(t.departure_at || t.depart_date || '');\n      const date = depart_at.slice(0, 10);\n      if (!inLegB(date)) continue;\n      const price = Number(t.price != null ? t.price : t.value);\n      if (!Number.isFinite(price) || price <= 0) continue;\n      const transfers = Number(t.transfers != null ? t.transfers : t.number_of_changes);\n      const dur = Number(t.duration_to || t.duration);\n      offers.push({\n        from: norm(t.origin), to: norm(t.destination), date, depart_at, price,\n        airline_code: t.airline || null,\n        airline: AIRLINES[t.airline] || t.airline || 'н/д',\n        flight: t.flight_number != null ? String(t.flight_number) : null,\n        transfers: Number.isFinite(transfers) ? transfers : null,\n        duration_min: Number.isFinite(dur) && dur > 0 ? dur : null,\n        in_depart: inDepart(date),\n        link: t.link || null,\n      });\n    }\n  }\n} catch (e) {}\n\n// один и тот же билет приходит и из запроса direct=true, и из общего — дубли не нужны\n{\n  const seen = new Set();\n  for (let i = offers.length - 1; i >= 0; i--) {\n    const o = offers[i];\n    const k = `${o.from}-${o.to}|${o.depart_at}|${o.airline_code}|${o.flight}|${o.price}`;\n    if (seen.has(k)) offers.splice(i, 1); else seen.add(k);\n  }\n}\n\nconst durH = (o, fallback) => o.duration_min != null ? o.duration_min / 60 : fallback;\nconst arrivalOf = (o, fallback) => {\n  const dep = new Date(o.depart_at);\n  if (isNaN(dep)) return null;\n  return new Date(dep.getTime() + durH(o, fallback) * 3600000);\n};\n// Самый дешёвый на дату — отдельно среди прямых и среди рейсов с пересадкой: иначе дешёвый\n// рейс с пересадкой прятал бы прямой на ту же дату.\nconst minByDate = (from, to, onlyDepartWindow, maxTr) => {\n  const byDate = {};\n  for (const o of offers) {\n    if (o.from !== from || o.to !== to) continue;\n    if (onlyDepartWindow && !o.in_depart) continue;\n    if (maxTr != null && (o.transfers == null || o.transfers > maxTr)) continue;\n    const k = o.date + (o.transfers === 0 ? '|d' : '|c');\n    if (!byDate[k] || o.price < byDate[k].price) byDate[k] = o;\n  }\n  return Object.values(byDate);\n};\n\n// --- 2. Варианты: один билет и две брони -------------------------------------\nconst options = [];\nfor (const dst of DST) {\n  for (const o of minByDate(ORIGIN, dst, true, MAX_THROUGH_TR)) {\n    const total = durH(o, null);\n    if (total != null && total > MAX_TRIP_H) continue;\n    options.push({\n      mode: 'through', to: dst, group: GROUP[dst], price: o.price, date: o.date,\n      total_h: total != null ? r1(total) : null, legs: [o],\n      airline_code: o.airline_code, airline: o.airline,\n    });\n  }\n}\n// Стыковку проверяем по времени вылета и прилёта, а не по датам: иначе получаются\n// схемы, где второй рейс улетает раньше, чем приземлился первый.\nfor (const hub of HUBS) {\n  const H = HUB[hub];\n  const legA = minByDate(ORIGIN, hub, true, 2);\n  if (!legA.length) continue;\n  for (const dst of H.dst) {\n    const legB = minByDate(hub, dst, false, H.maxTr);\n    if (!legB.length) continue;\n    for (const a of legA) {\n      const arr = arrivalOf(a, ASSUMED_LEG_H);\n      if (!arr) continue;\n      for (const b of legB) {\n        const dep = new Date(b.depart_at);\n        if (isNaN(dep)) continue;\n        const gap = hours(dep - arr);\n        if (gap < H.min || gap > H.max) continue;\n        const end = arrivalOf(b, ASSUMED_DOM_H);\n        const total = hours(end - new Date(a.depart_at));\n        // предел по времени — на дорогу, а не на отдых у своих в Алматы\n        if (total - (H.freeStay ? gap : 0) > MAX_TRIP_H) continue;\n        const overnight = gap > OVERNIGHT_H;\n        options.push({\n          mode: 'self', to: dst, group: GROUP[dst], price: a.price + b.price, date: a.date,\n          total_h: r1(total), legs: [a, b],\n          hub, hub_city: name(hub), hub_via: via(hub), layover_h: r1(gap),\n          overnight, free_stay: overnight && Boolean(H.freeStay),\n          airline_code: a.airline_code, airline: `${a.airline} + ${b.airline}`,\n        });\n      }\n    }\n  }\n}\n// при равной цене выше тот, что быстрее, — так выбор категории детерминирован\noptions.sort((x, y) => (x.price - y.price) || ((x.total_h || 99) - (y.total_h || 99)));\n\n// --- 3. Категории по регионам ------------------------------------------------\n//   best    — лучшая цена, любой способ;\n//   main    — лучшая цена до самого Нячанга / Дананга (соседи — это ещё автобус или такси);\n//   through — лучшая цена одним билетом: без риска отдельных броней;\n//   fast    — лучшая цена с дорогой до FAST_H часов.\nconst cats = {};\nfor (const [g, G] of Object.entries(GROUPS)) {\n  const list = options.filter(o => o.group === g);\n  if (!list.length) { cats[g] = null; continue; }\n  cats[g] = {\n    group: g, title: G.title, main: G.main, count: list.length,\n    best: list[0],\n    main_best: list.find(o => o.to === G.main) || null,\n    through: list.find(o => o.mode === 'through') || null,\n    fast: list.find(o => o.total_h != null && o.total_h <= FAST_H) || null,\n  };\n}\n\n// Самые дешёвые внутренние рейсы хаб -> главный город региона в окне. Нужны живой ветке:\n// tutu обходит «Питер -> Ханой/Хошимин», к той цене надо прибавлять второе плечо.\nconst dom_feed = {};\nfor (const hub of ['HAN', 'SGN']) for (const dst of ['NHA', 'DAD']) {\n  const f = offers.filter(x => x.from === hub && x.to === dst && x.transfers === 0 && x.in_depart)\n    .sort((a, b) => a.price - b.price)[0];\n  if (f) dom_feed[`${hub}-${dst}`] = { price: f.price, date: f.date, airline: f.airline };\n}\n\n// --- 4. Архив цен -------------------------------------------------------------\nconst history = {}, historyWin = {};\nconst pushHist = (key, price, date) => {\n  if (!Number.isFinite(price) || price <= 0) return;\n  (history[key] = history[key] || []).push(price);\n  if (inDepart(date)) (historyWin[key] = historyWin[key] || []).push(price);\n};\ntry {\n  for (const item of $('TP History' + SUF).all()) {\n    const r = item.json || {};\n    if (r.success === false || !Array.isArray(r.data)) continue;\n    for (const t of r.data) {\n      if (!t || !t.origin || !t.destination || t.return_date) continue;\n      pushHist(`${norm(t.origin)}-${norm(t.destination)}`,\n               Number(t.value != null ? t.value : t.price),\n               String(t.depart_date || '').slice(0, 10));\n    }\n  }\n} catch (e) {}\nconst MIN_SAMPLE = 10;\nconst stats = {};\nfor (const key of Object.keys(history)) {\n  const win = historyWin[key] || [];\n  const useWin = win.length >= MIN_SAMPLE;\n  const s = (useWin ? win : history[key]).slice().sort((a, b) => a - b);\n  stats[key] = { min: s[0], median: s[Math.floor(s.length / 2)], count: s.length,\n                 scope: useWin ? 'наши даты' : 'все даты' };\n}\n\n// --- 5. Сводка по пунктам ----------------------------------------------------\n// по каждому городу: лучший вариант, лучший одним билетом, лучшая связка через каждый хаб\nconst dests = {};\nfor (const dst of DST) {\n  const list = options.filter(o => o.to === dst);\n  if (!list.length) continue;\n  const perHub = {};\n  for (const o of list) if (o.mode === 'self' && !perHub[o.hub]) perHub[o.hub] = o;\n  dests[dst] = {\n    dst, city: name(dst), group: GROUP[dst], count: list.length,\n    best: list[0],\n    through: list.find(o => o.mode === 'through') || null,\n    hubs: Object.values(perHub),\n  };\n}\n// Доска /dates: лучший вариант на каждую дату вылета из Питера по каждому пункту.\n// Крону не нужна, а execution data раздувает — только в ветке команды.\nconst byDate = {}, throughByDate = {};\nif (SUF) {\n  for (const o of options) {\n    if (!o.legs[0].in_depart) continue;\n    const cell = (byDate[o.date] = byDate[o.date] || {});\n    if (!cell[o.to]) cell[o.to] = o;   // options отсортированы — первый = самый дешёвый\n    if (o.mode === 'through' && !throughByDate[o.date]) throughByDate[o.date] = o;\n  }\n}\n\nreturn [{ json: {\n  window: WINDOW, legb_max: LEGB_MAX, origin: ORIGIN, hubs: HUBS, groups: GROUPS,\n  fast_h: FAST_H, cats, dests, byDate, throughByDate, dom_feed, stats,\n  best: options[0] || null, count: offers.length, optionCount: options.length,\n} }];"
+      }
+    },
+    {
+      "id": "4927c17e-b065-4873-a004-7f27fbfe82a4",
+      "name": "Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// ===================== НАСТРОЙКИ =====================\nconst THRESHOLD = 45000;     // 🔥 метка: полная цена от Питера не выше этой суммы, ₽\nconst MIN_DROP_RUB = 500;    // падение считается падением, если оно не меньше этой суммы…\nconst MIN_DROP_PCT = 3;      // …и не меньше этого процента от прошлой присланной цены\nconst SEND_MAX = 30000;      // автоалерт уходит, только если лучшая цена региона до моря НИЖЕ этой суммы, ₽\nconst HOLD_RUNS = 6;         // всё, кроме падения, должно продержаться столько прогонов подряд (≈1 ч при кроне 10 мин)\n// Кому уходят сообщения. Первым — владелец: если отправка второму упадёт (заблокировал бота),\n// свои сообщения владелец к этому моменту уже получил, а ошибка придёт ему же через On Error.\nconst CHAT_IDS = ['648226895', '893232025', '583099960'];\n// =====================================================\n// Решает, ПРИСЫЛАТЬ ли сообщение по региону (Нячанг и Дананг — отдельными сообщениями).\n// Присылаем только при изменении:\n//   • цена в любой категории упала на MIN_DROP_* от прошлой ПРИСЛАННОЙ — сразу;\n//   • сменился вариант, цена выросла, категория появилась или пропала — если это\n//     держится HOLD_RUNS прогонов подряд.\n// Зачем выдержка: кэш Travelpayouts дрожит (VN2 за неделю прислал 83 алерта про одну связку).\n// Сам текст собирает Enrich Tutu — после живой проверки каждого плеча на tutu.\n\nconst agg = $('Aggregate').first().json;\nconst store = $getWorkflowStaticData('global');\n\n// внутренние рейсы хаб -> море для ветки живого мониторинга (Live Check)\nstore.domFeed = agg.dom_feed || {};\nif (!store.cats) store.cats = {};\n\nconst CATS = ['best', 'main_best', 'through', 'fast'];\nconst CAT_NAME = { best: '💰 Лучшая цена', main_best: '🎯 До самого города',\n                   through: '🎫 Одним билетом', fast: '⚡ Быстро' };\nconst rub = n => String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ') + ' ₽';\nconst sig = o => o.legs.map(l => `${l.from}-${l.to}|${l.depart_at}|${l.airline_code}`).join('/');\nconst thr = p => Math.max(MIN_DROP_RUB, p * MIN_DROP_PCT / 100);\n\n// geo_id тути — внутренние id, не IATA (поле `id` из avia.tutu.ru/suggest/city/v5/?name=…)\nconst TUTU_GEO = { LED: 75, HAN: 452, SGN: 458, NQZ: 128, ALA: 117,\n                   NHA: 2161, TBB: 2173, UIH: 2157, DLI: 2150, DAD: 2151, HUI: 2175, VCL: 2172 };\n// tutu не проверяет searchId/sessionId, но требует их уникальности; crypto в Code-ноде\n// нет, поэтому собираем uuid-подобную строку сами.\nconst uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {\n  const r = Math.random() * 16 | 0;\n  return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);\n});\nconst tutuBody = (from, to, date) => JSON.stringify({\n  passengers: { child: 0, infant: 0, full: 1 }, serviceClass: 'Y',\n  routes: [{ departureCityId: from, arrivalCityId: to, departureDate: date }],\n  searchId: uuid(), sessionId: uuid(), pageId: 'n8nflightwatch',\n  userData: {}, source: 'offers',\n  dynamicFilters: { optionFilters: [], rangeFilters: [], buttonFilters: [], shortcuts: [], switchFilters: [] },\n  // limit обязателен: без него tutu отдаёт только первые 10 предложений «по рекомендации»\n  offset: 0, limit: 100, isNewSearch: true,\n});\n\nconst plan = [];   // регионы, по которым уходит сообщение: { group, reasons[] }\nfor (const g of Object.keys(agg.groups || {})) {\n  const cur = (agg.cats || {})[g] || {};\n  const first = !store.cats[g];\n  const st = store.cats[g] || (store.cats[g] = { sent: {}, hold: {} });\n  const reasons = [];\n  const rs = [];   // те же поводы структурно — по ним Enrich Tutu собирает короткий алерт\n  const say = (cat, kind, text, price, was) => { reasons.push(text); rs.push({ cat, kind, price, was }); };\n\n  for (const cat of CATS) {\n    if (first) continue;\n    const c = cur[cat] || null;\n    const s = st.sent[cat] || null;\n    let held = false;\n    const ripe = () => (st.hold[cat] || 0) + 1 >= HOLD_RUNS;\n    if (c && s && c.price <= s.price - thr(s.price)) {\n      say(cat, 'down', `📉 ${CAT_NAME[cat]}: ${rub(c.price)} (было ${rub(s.price)}, −${rub(s.price - c.price)})`, c.price, s.price);\n    } else if (c && s && c.price >= s.price + thr(s.price)) {\n      held = true;\n      if (ripe()) say(cat, 'up', `📈 ${CAT_NAME[cat]}: ${rub(c.price)} (было ${rub(s.price)})`, c.price, s.price);\n    } else if (c && s && sig(c) !== s.sig) {\n      held = true;\n      if (ripe()) say(cat, 'swap', `🔁 ${CAT_NAME[cat]}: другой вариант, ${rub(c.price)} (было ${rub(s.price)})`, c.price, s.price);\n    } else if (c && !s) {\n      held = true;\n      if (ripe()) say(cat, 'new', `🆕 ${CAT_NAME[cat]}: появился вариант, ${rub(c.price)}`, c.price, null);\n    } else if (!c && s) {\n      held = true;\n      if (ripe()) say(cat, 'gone', `❌ ${CAT_NAME[cat]}: варианта больше нет (было ${rub(s.price)})`, null, s.price);\n    }\n    st.hold[cat] = held ? (st.hold[cat] || 0) + 1 : 0;\n  }\n  // первый прогон после установки: присылаем как есть, если есть что показать\n  if (first && CATS.some(cat => cur[cat])) say('best', 'first', '🆕 Первый замер', cur.best ? cur.best.price : null, null);\n\n  if (first || reasons.length) {\n    // сообщение показывает все категории сразу — значит, и точку отсчёта обновляем по всем\n    st.sent = {};\n    for (const cat of CATS) if (cur[cat]) st.sent[cat] = { sig: sig(cur[cat]), price: cur[cat].price };\n    st.hold = {};\n  }\n  // Рассылка только дешевле SEND_MAX. Состояние выше считается как обычно, чтобы точка отсчёта\n  // не протухала, а сообщение уходит лишь когда лучшая цена региона ниже порога:\n  //   • цена только что опустилась ниже — сразу, даже если сдвиг мелкий;\n  //   • уже ниже — обычные поводы, но только про варианты дешевле SEND_MAX.\n  const under = !!(cur.best && cur.best.price < SEND_MAX);\n  const crossed = under && !st.under;\n  st.under = under;\n  if (under) {\n    const keep = rs.map((r, i) => (r.price != null && r.price < SEND_MAX) ? i : -1).filter(i => i >= 0);\n    let fr = keep.map(i => reasons[i]);\n    let frs = keep.map(i => rs[i]);\n    if (crossed && !frs.some(r => r.cat === 'best')) {\n      fr.unshift(`🔥 ${CAT_NAME.best}: ${rub(cur.best.price)} — ниже ${rub(SEND_MAX)}`);\n      frs.unshift({ cat: 'best', kind: 'cap', price: cur.best.price, was: null });\n    }\n    if (crossed) {   // точку отсчёта ставим по тому, что реально отправили\n      st.sent = {};\n      for (const cat of CATS) if (cur[cat]) st.sent[cat] = { sig: sig(cur[cat]), price: cur[cat].price };\n      st.hold = {};\n    }\n    if (fr.length) plan.push({ group: g, reasons: fr, rs: frs });\n  }\n}\n\nif (!plan.length) return [];\n\n// По элементу на каждое уникальное плечо всех показываемых вариантов — их проверит tutu.\nconst out = [];\nconst seen = new Set();\nconst meta = { chat_ids: CHAT_IDS, threshold: THRESHOLD, plan };\nfor (const p of plan) {\n  const cur = (agg.cats || {})[p.group] || {};\n  for (const cat of CATS) {\n    const c = cur[cat];\n    if (!c) continue;\n    for (const l of c.legs) {\n      const key = `${l.from}-${l.to}:${l.date}`;\n      if (seen.has(key) || !TUTU_GEO[l.from] || !TUTU_GEO[l.to]) continue;\n      seen.add(key);\n      out.push({ json: { ...meta, leg_key: key, body: tutuBody(TUTU_GEO[l.from], TUTU_GEO[l.to], l.date) } });\n    }\n  }\n}\n// у региона пропали все варианты — проверять нечего, но пустой выход обрубил бы ветку\nif (!out.length) {\n  out.push({ json: { ...meta, leg_key: null, body: tutuBody(75, 452, agg.window.min) } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "4171e34a-da53-4506-8f41-63af69a25e2b",
+      "name": "AirHint",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2180,
+        0
+      ],
+      "parameters": {
+        "url": "=https://www.airhint.com/predict/{{ $json.ah_airline }}/{{ $json.ah_origin }}/{{ $json.ah_dst }}/{{ $json.ah_date }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "price",
+              "value": "={{ $json.ah_price }}"
+            },
+            {
+              "name": "currency",
+              "value": "RUB"
+            },
+            {
+              "name": "passengers",
+              "value": "1"
+            },
+            {
+              "name": "cabin_class",
+              "value": "Y"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            },
+            {
+              "name": "Referer",
+              "value": "https://www.airhint.com/ru"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/javascript, */*; q=0.01"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1200
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ca757193-b987-4238-a3d6-e9b1cfc7727a",
+      "name": "Enrich",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Дописывает к сообщению по региону вердикт AirHint по международному плечу лучшего варианта\n// (Питер → хаб или Питер → город одним билетом). Пары «сообщение ↔ ответ» сводим ПО ИНДЕКСУ:\n// нода AirHint стоит с continueRegularOutput, поэтому на каждый входной элемент приходит\n// ровно один выходной, даже если запрос упал. Промолчал AirHint — уходит исходный текст.\nconst rub = n => String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ') + ' ₽';\nconst CITY = {\n  LED: 'Питер', HAN: 'Ханой', SGN: 'Хошимин', NQZ: 'Астана', ALA: 'Алматы',\n  NHA: 'Нячанг', TBB: 'Туихоа', UIH: 'Куинён', DLI: 'Далат', DAD: 'Дананг', HUI: 'Хюэ', VCL: 'Чулай',\n};\nconst city = c => CITY[c] || c;\n\nconst ahLine = (r, base) => {\n  try {\n    if (!r || typeof r !== 'object' || r.error) return '';\n    const pr = Array.isArray(r.price_range) && r.price_range.length >= 3 ? r.price_range : null;\n    if (!r.suggestion && !pr) return '';\n    const verdict = r.suggestion === 'Buy' ? 'брать'\n      : r.suggestion === 'Wait' ? 'советует подождать, цена может упасть'\n      : String(r.suggestion || 'без вердикта');\n    let line = `\\n🔮 AirHint, ${city(base.ah_origin)} → ${city(base.ah_dst)}: ${verdict}`;\n    // price_range — вилка по МАРШРУТУ, а не по конкретной дате (проверено 27.08.2026)\n    if (pr) line += `\\n   по маршруту обычно ${rub(pr[0])} – ${rub(pr[1])}, типично ${rub(pr[2])}`;\n    if (r.max_saving) line += `\\n   потенциал экономии ~${r.max_saving}`;\n    if (Number.isFinite(Number(r.confidence))) line += ` · confidence ${r.confidence}`;\n    return line;\n  } catch (e) { return ''; }\n};\n\nconst msgs = $('Enrich Tutu').all();\n// Короткий текст уходит в чат, полный — в staticData: кнопка «📖 Подробнее» (ex:<id>) раскрывает\n// его в том же сообщении через editMessageText (ноды Nav → Edit 2btn), «⬆️ Свернуть» — обратно.\nconst store = $getWorkflowStaticData('global');\nif (!store.alerts) store.alerts = {};\nconst ALERTS_KEEP = 80;   // старее — «подробности устарели», зато staticData не пухнет\nconst ready = [];\n$input.all().forEach((item, i) => {\n  const base = msgs[i] ? msgs[i].json : null;\n  if (!base) return;\n  const full = base.text + (base.ah_price ? ahLine(item.json, base) : '');\n  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);\n  store.alerts[id] = { ts: Date.now(), rc: base.cb, short: base.short,\n                       full: full.length > 3900 ? full.slice(0, 3890) + '…' : full };\n  ready.push({ chat_ids: base.chat_ids || [], cb: base.cb, ex: `ex:${id}`, text: base.short });\n});\nconst ids = Object.keys(store.alerts).sort((a, b) => store.alerts[a].ts - store.alerts[b].ts);\nfor (const id of ids.slice(0, Math.max(0, ids.length - ALERTS_KEEP))) delete store.alerts[id];\n// Каждое сообщение — каждому получателю. Сначала всё первому в списке (владельцу), потом\n// остальным: Telegram Alert шлёт по порядку и на ошибке останавливается.\nconst out = [];\nconst chats = ready.length ? ready[0].chat_ids : [];\nfor (const chat_id of chats) for (const m of ready) out.push({ json: { chat_id, cb: m.cb, ex: m.ex, text: m.text } });\nreturn out;"
+      }
+    },
+    {
+      "id": "354a893a-1d16-41b3-a995-15d4fba80388",
+      "name": "Tutu Verify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1740,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://offers-api.tutu.ru/avia/offers/v2",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain;charset=UTF-8",
+        "body": "={{ $json.body }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            },
+            {
+              "name": "Referer",
+              "value": "https://avia.tutu.ru/"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/plain, */*"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "batching": {
+            "batch": {
+              "batchSize": 2,
+              "batchInterval": 800
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "296ad51f-8396-485e-9282-cc75c9c722e0",
+      "name": "Enrich Tutu",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1960,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Собирает сообщения по регионам — отдельно «Нячанг и рядом» и «Дананг и рядом» — из\n// категорий Aggregate и ЖИВОЙ проверки каждого плеча на tutu (Tutu Verify). Пары\n// «плечо ↔ ответ tutu» сводим по индексу с элементами Prepare.\n// tutu даёт то, чего нет в кэше Travelpayouts: идёт ли рейс на самом деле, сколько он стоит\n// сейчас, есть ли в тарифе багаж, почём тариф с багажом и сколько осталось мест.\n// Категории считаются по цене БЕЗ багажа; багаж — справочной строкой под плечом.\nconst rub = n => String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ') + ' ₽';\nconst MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн',\n                'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];\nconst dm = iso => {\n  const p = String(iso).slice(0, 10).split('-');\n  return p.length === 3 ? `${Number(p[2])} ${MONTHS[Number(p[1]) - 1]}` : iso;\n};\nconst hm = iso => String(iso || '').slice(11, 16);\nconst CITY = {\n  LED: 'Питер', HAN: 'Ханой', SGN: 'Хошимин', NQZ: 'Астана', ALA: 'Алматы',\n  NHA: 'Нячанг', TBB: 'Туихоа', UIH: 'Куинён', DLI: 'Далат', DAD: 'Дананг', HUI: 'Хюэ', VCL: 'Чулай',\n};\nconst CATS = ['best', 'main_best', 'through', 'fast'];\nconst MIN_NOTE = 300;   // расхождение с кэшем меньше этого — шум, не подписываем\n\n// Разбор ответа tutu: список предложений с сегментами и лесенкой тарифов.\nconst parseTutu = raw => {\n  try {\n    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;\n    const d = Array.isArray(arr) ? arr[0] : arr;\n    if (!d || !d.offers || !d.dictionary) return null;\n    const common = d.dictionary.common || {}, avia = d.dictionary.avia || {};\n    const segs = common.segments || {}, routes = common.routes || {};\n    const fareApps = common.fareApplications || {};\n    const conds = avia.conditions || {}, carriers = common.carriers || {};\n    const val = x => (x && x.defined) ? Number(x.value) : null;\n    const list = [];\n    for (const o of Object.values(d.offers.actual || {})) {\n      const rid = (o.routeIds || [])[0];\n      const ids = ((routes[rid] || {}).segmentIds || [rid]).filter(id => segs[id]);\n      if (!ids.length) continue;\n      const legs = ids.map(id => {\n        const s = segs[id];\n        const car = (s.carriers || []).find(c => c.type === 'operating') || (s.carriers || [])[0];\n        return { dep: s.departureDateTime || '', arr: s.arrivalDateTime || '',\n                 num: s.voyageNumber || '', carrier: (car && carriers[car.id] && carriers[car.id].name) || 'н/д' };\n      });\n      const variants = [];\n      for (const v of (o.offerVariants || [])) {\n        const p = v.price && v.price.value;\n        if (!p || !p.amount || !p.fraction) continue;\n        // багаж варианта = худший по сегментам; kg/pc могут быть не заданы вовсе\n        let kg = Infinity, pc = Infinity, seats = Infinity, known = false;\n        for (const hashes of Object.values(v.fareApplications || {})) {\n          for (const h of (hashes || [])) {\n            const fa = fareApps[h];\n            if (!fa) continue;\n            if (Number.isFinite(Number(fa.seats))) seats = Math.min(seats, Number(fa.seats));\n            const c = conds[fa.segmentConditions];\n            if (!c) continue;\n            const k = val(c.baggageKg), n = val(c.baggagePc);\n            if (k == null && n == null) continue;\n            known = true;\n            kg = Math.min(kg, k == null ? 0 : k);\n            pc = Math.min(pc, n == null ? 0 : n);\n          }\n        }\n        variants.push({ price: p.amount / p.fraction, known,\n                        bag: known && (kg > 0 || pc > 0), kg: Number.isFinite(kg) ? kg : 0,\n                        seats: Number.isFinite(seats) ? seats : null });\n      }\n      if (!variants.length) continue;\n      variants.sort((a, b) => a.price - b.price);\n      list.push({ price: variants[0].price, legs, variants, direct: legs.length === 1 });\n    }\n    return list.sort((a, b) => a.price - b.price);\n  } catch (e) { return null; }\n};\n\n// ответы tutu по ключу плеча\nconst live = {};\nconst prep = $('Prepare').all();\n$input.all().forEach((item, i) => {\n  const q = prep[i] ? prep[i].json : null;\n  if (!q || !q.leg_key) return;\n  const raw = item.json && (item.json.data != null ? item.json.data : item.json);\n  live[q.leg_key] = parseTutu(raw);\n});\n\nconst bagLine = o => {\n  const v0 = o.variants[0];\n  const seats = (v0.seats != null && v0.seats < 9) ? ` · мест осталось: ${v0.seats}` : '';\n  if (!v0.known) return `багаж в тарифе не указан${seats}`;\n  if (v0.bag) return `багаж${v0.kg ? ` ${v0.kg} кг` : ''} включён${seats}`;\n  const vb = o.variants.find(v => v.bag);\n  return (vb ? `без багажа · с багажом${vb.kg ? ` ${vb.kg} кг` : ''}: ${rub(vb.price)} (+${rub(vb.price - v0.price)})`\n             : 'без багажа · докупка багажа — только у перевозчика') + seats;\n};\n\n// строка живой проверки под плечом: тот же рейс (число сегментов и минута вылета совпали)\nconst liveLine = l => {\n  const offers = live[`${l.from}-${l.to}:${l.date}`];\n  if (offers == null) return '⚠️ tutu не ответил — цена только из кэша Aviasales';\n  const same = offers.find(o => o.legs.length === (l.transfers || 0) + 1 &&\n                                o.legs[0].dep.slice(0, 16) === String(l.depart_at).slice(0, 16));\n  if (same) {\n    const diff = same.price - l.price;\n    const note = diff > l.price * 0.15 ? ` — дороже кэша на ${rub(diff)}, кэш мог протухнуть`\n               : diff < -MIN_NOTE ? ` — дешевле кэша на ${rub(-diff)}` : '';\n    const arr = same.legs[same.legs.length - 1].arr;\n    return `✅ tutu сейчас ${rub(same.price)}${note} · прилёт ${hm(arr)}\\n       ${bagLine(same)}`;\n  }\n  const alt = offers.find(o => o.legs.length <= (l.transfers || 0) + 1);\n  if (alt) {\n    return `⚠️ этого рейса tutu не видит. Похожий у него: ${rub(alt.price)} · ` +\n           `${alt.legs[0].carrier} · ${hm(alt.legs[0].dep)}` +\n           (alt.legs.length > 1 ? ` · пересадок ${alt.legs.length - 1}` : ' · прямой') +\n           `\\n       ${bagLine(alt)}`;\n  }\n  return '⚠️ tutu этот вариант не видит — цена только из кэша Aviasales';\n};\n\n// статус живой проверки варианта целиком: ✅ все плечи нашлись тем же рейсом, ⚠️ хоть одно — нет\nconst liveMark = o => {\n  let any = false;\n  for (const l of o.legs) {\n    const offers = live[`${l.from}-${l.to}:${l.date}`];\n    if (offers == null) continue;\n    any = true;\n    const same = offers.find(x => x.legs.length === (l.transfers || 0) + 1 &&\n                                  x.legs[0].dep.slice(0, 16) === String(l.depart_at).slice(0, 16));\n    if (!same) return ' · ⚠️ tutu рейс не видит';\n  }\n  return any ? ' · ✅ tutu' : '';\n};\n\nconst agg = $('Aggregate').first().json;\nconst meta = prep[0] ? prep[0].json : null;\nif (!meta || !Array.isArray(meta.plan)) return [];\nconst CAT_NAME = { best: '💰 Лучшая цена', main_best: '🎯 До самого города',\n                   through: '🎫 Одним билетом', fast: `⚡ Быстро (до ${agg.fast_h} ч в пути)` };\nconst stops = o => o.transfers === 0 ? 'прямой'\n  : o.transfers > 0 ? `${o.transfers} пересадк${o.transfers === 1 ? 'а' : 'и'}` : '';\n// (копия из Format Reply — правьте в обоих местах)\n// Где ОБЫЧНО пересадка у перевозчика (его база). Кэш Aviasales городов пересадки не отдаёт,\n// поэтому это догадка — и в тексте она так и подписана: «обычно в …». Нет в списке — не пишем.\nconst AIRLINE_HUB = {\n  'Аэрофлот': 'Москве', 'Победа': 'Москве', 'Уральские': 'Екатеринбурге',\n  'Emirates': 'Дубае', 'flydubai': 'Дубае', 'Etihad': 'Абу-Даби', 'Qatar': 'Дохе', 'Air Arabia': 'Шардже',\n  'Turkish': 'Стамбуле', 'Pegasus': 'Стамбуле', 'AZAL': 'Баку',\n  'Uzbekistan': 'Ташкенте', 'Centrum Air': 'Ташкенте', 'Qanot Sharq': 'Ташкенте', 'Air Astana': 'Астане или Алматы',\n  'VietJet': 'Ханое или Хошимине', 'Vietnam Airlines': 'Ханое или Хошимине',\n  'China Southern': 'Гуанчжоу', 'China Eastern': 'Шанхае', 'Air China': 'Пекине', 'Sichuan': 'Чэнду',\n  'Shenzhen': 'Шэньчжэне', 'Xiamen': 'Сямэне',\n  'Thai Airways': 'Бангкоке', 'Thai AirAsia': 'Бангкоке', 'Thai AirAsia X': 'Бангкоке',\n  'AirAsia': 'Куала-Лумпуре', 'AirAsia X': 'Куала-Лумпуре', 'Malaysia Airlines': 'Куала-Лумпуре', 'Batik Air': 'Куала-Лумпуре',\n  'Singapore': 'Сингапуре', 'Scoot': 'Сингапуре', 'Korean Air': 'Сеуле', 'Asiana': 'Сеуле',\n  'Cathay Pacific': 'Гонконге', 'Hong Kong Airlines': 'Гонконге', 'Air India': 'Дели', 'JAL': 'Токио', 'ANA': 'Токио',\n};\nconst hubOf = l => l && l.transfers > 0 && AIRLINE_HUB[l.airline]\n  ? (l.transfers === 1 ? `обычно в ${AIRLINE_HUB[l.airline]}` : `первая обычно в ${AIRLINE_HUB[l.airline]}`) : '';\nconst stopsHub = l => stops(l) + (hubOf(l) ? `, ${hubOf(l)}` : '');\nconst legLine = (n, l) =>\n  `  ${n}${CITY[l.from] || l.from} → ${CITY[l.to] || l.to} · ${rub(l.price)} · ${dm(l.date)} ${hm(l.depart_at)} · ` +\n  `${l.airline}${stops(l) ? ` · ${stopsHub(l)}` : ''}\\n     ${liveLine(l)}`;\nconst sig = o => o.legs.map(l => `${l.from}-${l.to}|${l.depart_at}|${l.airline_code}`).join('/');\n// callback_data кнопки «🔄 Проверить цену» (лимит Telegram — 64 байта), разбирает Recheck Queries:\n//   rc:<FROM>-<TO>-<ГГММДД>[:<FROM>-<TO>-<ГГММДД>]:<цена>\nconst cbLeg = l => `${l.from}-${l.to}-${String(l.date).slice(2).replace(/-/g, '')}`;\n\nconst out = [];\nfor (const p of meta.plan) {\n  const cur = (agg.cats || {})[p.group] || {};\n  const G = (agg.groups || {})[p.group] || { title: p.group };\n  let text = `<b>✈️ Питер → ${G.title}</b>\\n${p.reasons.join('\\n')}\\n`;\n\n  // один и тот же вариант часто побеждает сразу в нескольких категориях — показываем его\n  // одним блоком со всеми ярлыками\n  const blocks = [];\n  for (const cat of CATS) {\n    const c = cur[cat];\n    if (!c) continue;\n    const b = blocks.find(x => sig(x.c) === sig(c));\n    if (b) b.cats.push(cat); else blocks.push({ c, cats: [cat] });\n  }\n  let hasSelf = false;\n  for (const b of blocks) {\n    const c = b.c;\n    const how = c.mode === 'self' ? `две брони через ${c.hub_via}` : 'один билет';\n    text += `\\n<b>${b.cats.map(x => CAT_NAME[x]).join(' · ')}</b>\\n` +\n      `<b>${rub(c.price)}</b>${c.price <= meta.threshold ? ' 🔥' : ''} · до г. ${CITY[c.to] || c.to} · ${how}` +\n      ` · вылет ${dm(c.date)}` + (c.total_h != null ? ` · в пути ${Math.round(c.total_h)} ч` : '') + `\\n`;\n    if (c.mode === 'self') {\n      hasSelf = true;\n      text += `${legLine('1) ', c.legs[0])}\\n${legLine('2) ', c.legs[1])}\\n` +\n        `  стыковка ${c.layover_h} ч` +\n        (c.free_stay ? ' 🏠 — ночуем у своих' : c.overnight ? ' 🛌 — нужна ночёвка' : '') + `\\n`;\n    } else {\n      text += `${legLine('', c.legs[0])}\\n`;\n    }\n  }\n  const missing = CATS.filter(cat => !cur[cat]).map(cat => CAT_NAME[cat]);\n  if (!blocks.length) text += `\\nСейчас вариантов нет совсем.\\n`;\n  else if (missing.length) text += `\\nНет вариантов: ${missing.join(', ')}.\\n`;\n  if (blocks.length) {\n    text += `\\nЦены — кэш Aviasales, без багажа; строки ✅/⚠️ — живой поиск tutu (у него агентская наценка).`;\n    if (hasSelf) text += `\\nДве брони: багаж получать и сдавать заново, опоздание на второй рейс никто не компенсирует.`;\n  }\n\n  // ---------- короткий алерт: 3–4 строки про главный повод ----------\n  // Главный повод — первый по порядку категорий, у которого вариант есть; «пропал» — в последнюю очередь.\n  const ICON = { down: '📉', up: '📈', swap: '🔁', new: '🆕', first: '🆕', gone: '❌', cap: '📉' };\n  const SHORT_CAT = { best: '', main_best: ' · до самого города', through: ' · одним билетом', fast: ' · быстрый' };\n  const rs = p.rs || [];\n  const focus = CATS.map(cat => rs.find(r => r.cat === cat && r.kind !== 'gone' && cur[cat])).find(Boolean)\n    || rs.find(r => r.kind === 'gone') || { cat: 'best', kind: 'first', was: null };\n  const num = n => String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ');\n  let short;\n  const fo = focus.kind === 'gone' ? cur.best : cur[focus.cat];\n  if (fo) {\n    const how = fo.mode === 'self' ? `через ${fo.hub_via}` : 'одним билетом';\n    const l3 = fo.mode === 'self'\n      ? fo.legs.map(l => `${l.airline}${hubOf(l) ? ` (пересадка ${hubOf(l)})` : ''}`).join(' + ') + ` · стыковка ${Math.round(fo.layover_h)} ч` +\n        (fo.free_stay ? ' 🏠' : fo.overnight ? ' 🛌' : '')\n      : `${fo.legs[0].airline}${stops(fo.legs[0]) ? ` · ${stopsHub(fo.legs[0])}` : ''}`;\n    short = focus.kind === 'gone'\n      ? `<b>❌ ${CAT_NAME[focus.cat]}: вариантов больше нет</b>\\nСейчас лучшее: ${CITY[fo.to] || fo.to} ${rub(fo.price)}${fo.price <= meta.threshold ? ' 🔥' : ''}\\n`\n      : `<b>${ICON[focus.kind] || '✈️'} ${CITY[fo.to] || fo.to} ${rub(fo.price)}</b>${fo.price <= meta.threshold ? ' 🔥' : ''}` +\n        `${SHORT_CAT[focus.cat] || ''}${focus.was ? `  <i>было ${num(focus.was)}</i>` : ''}\\n`;\n    short += `${dm(fo.date)} · ${how}` + (fo.total_h != null ? ` · ${Math.round(fo.total_h)} ч в пути` : '') +\n      `\\n${l3}${liveMark(fo)}`;\n    if (rs.length > 1) short += `\\n<i>ещё изменений: ${rs.length - 1} — в «Подробнее»</i>`;\n  } else {\n    short = `<b>✈️ ${G.title}: вариантов сейчас нет</b>`;\n  }\n\n  const top = blocks.length ? blocks[0].c : null;\n  const intl = top ? top.legs[0] : null;   // AirHint — по международному плечу из Питера\n  out.push({ json: {\n    chat_ids: meta.chat_ids,\n    text: text.length > 3900 ? text.slice(0, 3890) + '…' : text,\n    short,\n    cb: top ? `rc:${top.legs.map(cbLeg).join(':')}:${Math.round(top.price)}` : 'rc:0',\n    group: p.group,\n    ah_airline: (intl && intl.airline_code) || 'XX',\n    ah_origin: intl ? intl.from : 'LED', ah_dst: intl ? intl.to : 'NHA',\n    ah_date: intl ? intl.date : agg.window.min,\n    ah_price: intl ? Math.round(intl.price) : 0,\n  } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "08d9ebe2-5de8-4de4-8640-7c1496f6f3d9",
+      "name": "Telegram Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2620,
+        0
+      ],
+      "webhookId": "fwvn3-alert-hook",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "📖 Подробнее",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.ex }}"
+                    }
+                  },
+                  {
+                    "text": "🔄 Проверить цену",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.cb }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "67e8edd9-cbec-4089-b9f0-baa0bb5a7069",
+      "name": "Live Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        180
+      ],
+      "parameters": {
+        "jsCode": "// ===== Живой мониторинг через поиск tutu =====\n// Зачем: Travelpayouts отдаёт КЭШ (ловили расхождение в 21 час), а tutu ходит в реальном времени.\n// Обходим международное плечо — оно и есть почти вся цена:\n//   Питер → Ханой / Хошимин (дальше внутренний рейс за 3–8 тыс., его берём из кэша TP);\n//   Питер → Нячанг / Дананг одним билетом.\n// Обходим окно ПО КРУГУ: 4 маршрута × 31 дата = 124 слота, по SLOTS_PER_RUN за прогон,\n// курсор в staticData. При кроне 10 мин полный круг ~105 мин, нагрузка на tutu ~72 запроса в час.\nconst ROUTES = [\n  { key: 'LED-HAN', from: 75, to: 452, label: 'Питер → Ханой', hub: 'HAN' },\n  { key: 'LED-SGN', from: 75, to: 458, label: 'Питер → Хошимин', hub: 'SGN' },\n  { key: 'LED-NHA', from: 75, to: 2161, label: 'Питер → Нячанг' },\n  { key: 'LED-DAD', from: 75, to: 2151, label: 'Питер → Дананг' },\n];\nconst WINDOW = { min: '2027-01-01', max: '2027-01-31' };\nconst SLOTS_PER_RUN = 12;\n\nconst uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {\n  const r = Math.random() * 16 | 0;\n  return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);\n});\nconst body = (from, to, date) => JSON.stringify({\n  passengers: { child: 0, infant: 0, full: 1 }, serviceClass: 'Y',\n  routes: [{ departureCityId: from, arrivalCityId: to, departureDate: date }],\n  searchId: uuid(), sessionId: uuid(), pageId: 'n8nflightwatch',\n  userData: {}, source: 'offers',\n  dynamicFilters: { optionFilters: [], rangeFilters: [], buttonFilters: [], shortcuts: [], switchFilters: [] },\n  offset: 0, limit: 100, isNewSearch: true,   // без limit tutu отдаёт только первые 10 предложений\n});\n\n// прошедшие даты не обходим: вчерашний вылет уже не купить (дата — по Москве)\nconst today = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);\nconst dates = [];\nconst d = new Date((WINDOW.min > today ? WINDOW.min : today) + 'T00:00:00Z');\nconst end = new Date(WINDOW.max + 'T00:00:00Z');\nwhile (d <= end) { dates.push(d.toISOString().slice(0, 10)); d.setUTCDate(d.getUTCDate() + 1); }\nif (!dates.length) return [];   // окно кончилось\n\n// плоский список слотов «маршрут × дата», порядок стабильный — курсор по нему и ходит\nconst slots = [];\nfor (const r of ROUTES) for (const date of dates) slots.push({ ...r, date });\n\nconst store = $getWorkflowStaticData('global');\nlet cursor = Number(store.liveCursor || 0);\nif (!Number.isFinite(cursor) || cursor < 0 || cursor >= slots.length) cursor = 0;\n\nconst out = [];\nfor (let i = 0; i < Math.min(SLOTS_PER_RUN, slots.length); i++) {\n  const s = slots[(cursor + i) % slots.length];\n  out.push({ json: { key: s.key, label: s.label, hub: s.hub || null, date: s.date,\n                     body: body(s.from, s.to, s.date) } });\n}\nstore.liveCursor = (cursor + SLOTS_PER_RUN) % slots.length;\nreturn out;"
+      }
+    },
+    {
+      "id": "cc74ce15-b922-46d9-b52f-7e5ecf033399",
+      "name": "Tutu Live",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        640,
+        180
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://offers-api.tutu.ru/avia/offers/v2",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain;charset=UTF-8",
+        "body": "={{ $json.body }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            },
+            {
+              "name": "Referer",
+              "value": "https://avia.tutu.ru/"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/plain, */*"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "batching": {
+            "batch": {
+              "batchSize": 2,
+              "batchInterval": 800
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bd91f5f9-ce29-486d-acdb-4d3b7fae5779",
+      "name": "Live Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        860,
+        180
+      ],
+      "parameters": {
+        "jsCode": "// Сверяет живую выдачу tutu с тем, что видели в прошлый обход, и пингует при падении.\n// Здесь НЕ «покупай», а «беги проверяй»: у tutu агентская наценка, окончательную цену\n// смотрим на Aviasales / у перевозчика.\nconst THRESHOLD = 45000;      // ₽, тот же 🔥 порог, что в Prepare: полная цена до моря\nconst SEND_MAX = 30000;       // ₽, как в Prepare: живой алерт уходит, только если до моря НИЖЕ этой суммы\nconst DROP_PCT = 7;           // % падения от прошлого замера…\nconst RELEVANT_MAX = 55000;   // …но только если до моря выходит не дороже этого: 70–90 тыс. на праздники — не новость\nconst CHEAP_DROP_PCT = 3;     // ниже порога пингуем и с падения поменьше…\nconst MIN_DROP_RUB = 500;     // …но не меньше этой суммы: меньшее — шум курса\nconst MAX_TRIP_H = 40;        // дольше в пути — не вариант (у tutu бывают маршруты на 90 ч)\nconst MAX_TR = 2;             // больше пересадок — тоже не вариант\n// те же получатели, что в Prepare; первым — владелец (см. комментарий там)\nconst CHAT_IDS = ['648226895', '893232025', '583099960'];\n\nconst MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн',\n                'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];\nconst dm = iso => {\n  const p = String(iso).slice(0, 10).split('-');\n  return p.length === 3 ? `${Number(p[2])} ${MONTHS[Number(p[1]) - 1]}` : iso;\n};\nconst rub = n => String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ') + ' ₽';\n\n// самый дешёвый вариант в пределах MAX_TR / MAX_TRIP_H\nconst parseTutu = raw => {\n  try {\n    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;\n    const d = Array.isArray(arr) ? arr[0] : arr;\n    if (!d || !d.offers) return null;\n    const carriers = {};\n    for (const [k, v] of Object.entries(d.dictionary.common.carriers || {})) carriers[k] = v.name || v.code || k;\n    const points = {};\n    for (const [k, v] of Object.entries((d.dictionary.avia || {}).points || {})) points[k] = v.airportCode;\n    const segs = d.dictionary.common.segments || {}, routes = d.dictionary.common.routes || {};\n    let best = null;\n    for (const o of Object.values((d.offers || {}).actual || {})) {\n      const prices = (o.offerVariants || []).map(v => v.price && v.price.value)\n        .filter(p => p && p.amount && p.fraction).map(p => p.amount / p.fraction);\n      if (!prices.length) continue;\n      const price = Math.min(...prices);\n      const legs = [];\n      for (const rid of (o.routeIds || [])) {\n        const r = routes[rid] || {};\n        for (const sid of (r.segmentIds || [rid])) {\n          const s = segs[sid];\n          if (!s) continue;\n          const car = (s.carriers || []).find(c => c.type === 'marketing') || (s.carriers || [])[0];\n          legs.push({ from: points[String(s.departureGeoPointId)] || '?',\n                      to: points[String(s.arrivalGeoPointId)] || '?',\n                      dep: s.departureDateTime || null, arr: s.arrivalDateTime || null,\n                      carrier: (car && carriers[car.id]) || s.voyageNumber || 'н/д' });\n        }\n      }\n      if (!legs.length || legs.length - 1 > MAX_TR) continue;\n      legs.sort((a, b) => String(a.dep) < String(b.dep) ? -1 : 1);\n      const trip = (new Date(legs[legs.length - 1].arr) - new Date(legs[0].dep)) / 3600000;\n      if (!Number.isFinite(trip) || trip > MAX_TRIP_H) continue;\n      if (!best || price < best.price) {\n        best = { price, transfers: legs.length - 1, trip_h: Math.round(trip),\n                 carrier: [...new Set(legs.map(l => l.carrier))].join(' / '),\n                 dep: legs[0].dep,\n                 path: [legs[0].from, ...legs.map(l => l.to)].join(' → ') };\n      }\n    }\n    return best;\n  } catch (e) { return null; }\n};\n\nconst store = $getWorkflowStaticData('global');\nif (!store.live) store.live = {};\nconst feed = store.domFeed || {};   // кладёт Prepare: самые дешёвые внутренние рейсы хаб -> море\n\n// к Ханою/Хошимину прибавляем дешёвый внутренний рейс к морю, чтобы сравнивать с порогом\n// полную цену; дату внутреннего рейса сверять руками\nconst domFor = hub => ['NHA', 'DAD'].map(d => ({ dst: d, ...(feed[`${hub}-${d}`] || {}) }))\n  .filter(x => Number.isFinite(Number(x.price)));\nconst DST_NAME = { NHA: 'Нячанг', DAD: 'Дананг' };\n\nconst queries = $('Live Queries').all();\nconst out = [];\n\n$input.all().forEach((item, i) => {\n  const q = queries[i] ? queries[i].json : null;\n  if (!q || !q.key) return;\n  const raw = item.json && (item.json.data != null ? item.json.data : item.json);\n  const best = parseTutu(raw);\n  const slot = `${q.key}:${q.date}`;\n  const prev = store.live[slot] || null;\n\n  if (!best) { store.live[slot] = { price: null, seen: true }; return; }\n\n  const price = Math.round(best.price);\n  const wasPrice = prev && Number.isFinite(Number(prev.price)) ? Number(prev.price) : null;\n  // первый замер только запоминаем: иначе при первом запуске улетит пачка сообщений\n  const fresh = !prev;\n  store.live[slot] = { price, carrier: best.carrier, transfers: best.transfers, trip_h: best.trip_h,\n                       path: best.path, min: Math.min(price, (prev && prev.min) || price) };\n  if (fresh || wasPrice == null) return;\n\n  const dom = q.hub ? domFor(q.hub) : [];\n  const domMin = dom.length ? Math.min(...dom.map(x => Number(x.price))) : 0;\n  const full = price + domMin;\n  const drop = wasPrice - price;\n  const dropped = price <= wasPrice * (1 - DROP_PCT / 100) && full <= RELEVANT_MAX;\n  const cheap = full <= THRESHOLD && drop >= Math.max(MIN_DROP_RUB, wasPrice * CHEAP_DROP_PCT / 100);\n  const crossed = wasPrice + domMin >= SEND_MAX;   // только что опустилась ниже SEND_MAX\n  if (full >= SEND_MAX) return;\n  if (!dropped && !cheap && !crossed) return;\n\n  const head = dropped ? '⚡ Живая цена упала' : '⚡ Живая цена в пороге';\n  // tutu отдаёт сам маршрут (коды аэропортов), так что город пересадки здесь не догадка\n  const AP = { SVO: 'Москве', DME: 'Москве', VKO: 'Москве', ZIA: 'Москве', AUH: 'Абу-Даби', DXB: 'Дубае',\n    DWC: 'Дубае', SHJ: 'Шардже', DOH: 'Дохе', IST: 'Стамбуле', SAW: 'Стамбуле', GYD: 'Баку', TAS: 'Ташкенте',\n    NQZ: 'Астане', TSE: 'Астане', ALA: 'Алматы', OVB: 'Новосибирске', SVX: 'Екатеринбурге', KJA: 'Красноярске',\n    IKT: 'Иркутске', VVO: 'Владивостоке', HAN: 'Ханое', SGN: 'Хошимине', CAN: 'Гуанчжоу', PVG: 'Шанхае',\n    SHA: 'Шанхае', PEK: 'Пекине', PKX: 'Пекине', CTU: 'Чэнду', TFU: 'Чэнду', SZX: 'Шэньчжэне', XMN: 'Сямэне',\n    URC: 'Урумчи', HKG: 'Гонконге', BKK: 'Бангкоке', DMK: 'Бангкоке', KUL: 'Куала-Лумпуре', SIN: 'Сингапуре',\n    ICN: 'Сеуле', DEL: 'Дели', NRT: 'Токио', HND: 'Токио' };\n  const via = String(best.path || '').split(' → ').slice(1, -1).map(c => AP[c] || c);\n  const stops = best.transfers === 0 ? 'прямой'\n    : via.length ? `пересадка в ${via.join(' и ')}` : `пересадок ${best.transfers}`;\n  const pct = Math.round((1 - price / wasPrice) * 100);\n  const domLine = dom.length\n    ? `\\n+ внутренний рейс: ` + dom.map(x => `${DST_NAME[x.dst]} от ${rub(x.price)} (${dm(x.date)}, ${x.airline})`).join(', ') +\n      ` — кэш, дату сверь\\n≈ ${rub(full)} до моря${full <= THRESHOLD ? ' 🔥' : ''}`\n    : (q.hub ? `\\n+ ещё внутренний рейс до моря (3–8 тыс.)` : (full <= THRESHOLD ? ' 🔥' : ''));\n  const fullText =\n    `${head}\\n${q.label}, ${dm(q.date)}\\n` +\n    `${rub(price)} (было ${rub(wasPrice)}, −${pct} %)\\n` +\n    `${best.carrier} · ${stops} · ${best.path}` +\n    (best.dep ? ` · вылет ${String(best.dep).slice(11, 16)}` : '') + ` · в пути ${best.trip_h} ч` +\n    domLine +\n    `\\n\\nЭто ЖИВОЙ поиск tutu, не кэш. Беги проверять на Aviasales и у перевозчика — ` +\n    `у tutu агентская наценка.`;\n  // короткий формат (как у алертов из кэша): 3 строки, полный текст — по кнопке «📖 Подробнее»\n  const short =\n    `<b>⚡ ${q.label} ${rub(price)}</b>  ▼${pct} % · ${dm(q.date)}\\n` +\n    `${best.carrier} · ${stops} · ${best.trip_h} ч · живой tutu\\n` +\n    (q.hub ? (dom.length ? `+ внутренний до моря от ${rub(domMin)} ≈ <b>${rub(full)}</b>${full <= THRESHOLD ? ' 🔥' : ''}`\n                         : '+ внутренний рейс до моря 3–8 тыс.')\n           : `до моря одним билетом${full <= THRESHOLD ? ' 🔥' : ''}`);\n  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);\n  const rc = `rc:${q.key}-${String(q.date).slice(2).replace(/-/g, '')}:${price}`;\n  if (!store.alerts) store.alerts = {};\n  store.alerts[id] = { ts: Date.now(), rc, short, full: fullText };\n  out.push({ json: { chat_id: null, cb: rc, ex: `ex:${id}`, text: short } });\n});\n\n// подробности храним ограниченно — так же, как Enrich\nif (store.alerts) {\n  const ids = Object.keys(store.alerts).sort((a, b) => store.alerts[a].ts - store.alerts[b].ts);\n  for (const id of ids.slice(0, Math.max(0, ids.length - 80))) delete store.alerts[id];\n}\n\n// каждый алерт — каждому получателю: сначала все первому в списке, потом остальным\nreturn CHAT_IDS.flatMap(chat_id => out.map(m => ({ json: { ...m.json, chat_id } })));"
+      }
+    },
+    {
+      "id": "c73c325c-0908-4fd1-a247-dc16d9f319ed",
+      "name": "Telegram Live",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1080,
+        180
+      ],
+      "webhookId": "fwvn3-live-hook",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "📖 Подробнее",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.ex }}"
+                    }
+                  },
+                  {
+                    "text": "🔄 Проверить цену",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.cb }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "271cbc65-1672-4862-aabb-f6c8e9354412",
+      "name": "On Command",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        200,
+        320
+      ],
+      "webhookId": "fwvn3-cmd-hook",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      }
+    },
+    {
+      "id": "c55d7f3f-4a8c-4ec0-a0cb-a87ef567de6e",
+      "name": "Is /prices",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        420,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-prices",
+              "leftValue": "={{ ($json.message || {}).text || '' }}",
+              "rightValue": "/prices",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            },
+            {
+              "id": "cond-dates",
+              "leftValue": "={{ ($json.message || {}).text || '' }}",
+              "rightValue": "/dates",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ffcee0c2-9684-4164-a118-509ab46e8e9f",
+      "name": "TP Queries Cmd",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        640,
+        320
+      ],
+      "parameters": {
+        "jsCode": "// Запросы в Travelpayouts: Питер -> побережье центрального Вьетнама, вылет 01–31.01.2027.\n// Куда: Нячанг и соседи (Туихоа, Куинён, Далат), Дананг и соседи (Хюэ, Чулай).\n// Как: одним билетом (through) и двумя бронями через хаб (self):\n//   • Ханой / Хошимин — Питер -> хаб + внутренний VietJet/Vietnam Airlines до моря;\n//   • Астана / Алматы — Питер -> Казахстан + рейс во Вьетнам (только Нячанг и Дананг).\n// Разведка 23.11.2026 (живой tutu): одним билетом 41–46 тыс., через Ханой 31 + 4–6 тыс.;\n// через Казахстан в январе прямых в Нячанг нет (SCAT из Алматы — 70–80 тыс.), но\n// прямые там появляются и пропадают, поэтому хабы оставлены.\n//\n// ВАЖНО про коды: TP отвечает ГОРОДСКИМИ кодами (CXR -> NHA). В списках — то, что API ОТДАЁТ.\nconst ORIGIN = 'LED';\nconst MONTH = '2027-01';\nconst MONTHS_B = ['2027-01', '2027-02'];    // второе плечо: стыковка до 72 ч уводит в февраль\nconst DST = ['NHA', 'TBB', 'UIH', 'DLI', 'DAD', 'HUI', 'VCL'];\nconst VN_HUBS = ['HAN', 'SGN'];             // внутренние рейсы — всегда прямые\nconst KZ_HUBS = ['NQZ', 'ALA'];\nconst KZ_DST = ['NHA', 'DAD'];\n\nconst out = [];\n// 1. одним билетом: прямых из Питера во Вьетнам нет, direct=true не спрашиваем\nfor (const d of DST) out.push({ json: { origin: ORIGIN, destination: d, leg: 'through', month: MONTH, direct: 'false' } });\n// 2. первое плечо связки: Питер -> хаб; с direct=true отдельно, иначе дешёвый рейс\n//    с пересадкой на ту же дату прячет прямой (SCAT в Астану)\nfor (const direct of ['false', 'true']) for (const h of [...VN_HUBS, ...KZ_HUBS]) {\n  out.push({ json: { origin: ORIGIN, destination: h, leg: 'legA', month: MONTH, direct } });\n}\n// 3. второе плечо: хаб -> побережье\nfor (const m of MONTHS_B) {\n  for (const h of VN_HUBS) for (const d of DST) out.push({ json: { origin: h, destination: d, leg: 'legB', month: m, direct: 'true' } });\n  for (const direct of ['false', 'true']) for (const h of KZ_HUBS) for (const d of KZ_DST) {\n    out.push({ json: { origin: h, destination: d, leg: 'legB', month: m, direct } });\n  }\n}\nreturn out;   // 7 + 8 + 2 × (14 + 8) = 59 запросов за прогон"
+      }
+    },
+    {
+      "id": "4d8096e8-dc4a-483e-b796-83a7a982f6aa",
+      "name": "Travelpayouts Cmd",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        860,
+        320
+      ],
+      "parameters": {
+        "url": "https://api.travelpayouts.com/aviasales/v3/prices_for_dates",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "origin",
+              "value": "={{ $json.origin }}"
+            },
+            {
+              "name": "destination",
+              "value": "={{ $json.destination }}"
+            },
+            {
+              "name": "departure_at",
+              "value": "={{ $json.month }}"
+            },
+            {
+              "name": "currency",
+              "value": "rub"
+            },
+            {
+              "name": "one_way",
+              "value": "true"
+            },
+            {
+              "name": "direct",
+              "value": "={{ $json.direct || 'false' }}"
+            },
+            {
+              "name": "sorting",
+              "value": "price"
+            },
+            {
+              "name": "market",
+              "value": "ru"
+            },
+            {
+              "name": "limit",
+              "value": "1000"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 400
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "F6BXX0xCsKy7qfoO",
+          "name": "Travelpayouts"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "35d85124-b1bb-47b7-aa94-c1f60a752bbb",
+      "name": "TP History Queries Cmd",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1080,
+        320
+      ],
+      "parameters": {
+        "jsCode": "// Архив цен Travelpayouts — «дёшево сейчас или нет» по сквозным маршрутам и по первому\n// плечу до хабов. Медиану по связке из двух броней никто не считает.\n// Эндпоинт — /v2/prices/latest; /v1/prices/calendar не использовать: он отдаёт цены\n// туда-обратно и игнорирует запрошенный месяц (проверено 17.08.2026).\nconst YEAR_START = '2026-06-01';\nconst PAIRS = [['LED', 'NHA'], ['LED', 'DAD'], ['LED', 'HAN'], ['LED', 'SGN'], ['LED', 'NQZ']];\n\nreturn PAIRS.map(([origin, destination]) => ({ json: {\n  key: `${origin}-${destination}`, kind: 'latest',\n  url: 'https://api.travelpayouts.com/v2/prices/latest',\n  qs: {\n    origin, destination, currency: 'rub',\n    period_type: 'year', beginning_of_period: YEAR_START,\n    group_by: 'dates', one_way: 'true', sorting: 'price',\n    page: '1', limit: '1000', show_to_affiliates: 'false',\n  },\n} }));"
+      }
+    },
+    {
+      "id": "36603179-405c-402a-a937-caf7b12891c8",
+      "name": "TP History Cmd",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1300,
+        320
+      ],
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={{ JSON.stringify($json.qs) }}",
+        "options": {
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 400
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "F6BXX0xCsKy7qfoO",
+          "name": "Travelpayouts"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "677a2453-1bc8-4591-a2a1-8e1c21e1ac3c",
+      "name": "Aggregate Cmd",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        320
+      ],
+      "parameters": {
+        "jsCode": "// ===== Питер -> побережье центрального Вьетнама, вылет 01–31.01.2027 =====\n// Два «региона», по сообщению на каждый:\n//   nha — Нячанг и соседи: Туихоа (~120 км), Куинён (~220 км), Далат (~140 км, горы);\n//   dad — Дананг и соседи: Хюэ (~100 км), Чулай (~120 км).\n// На каждый пункт считаем:\n//   through — один билет, как продаёт рынок;\n//   self    — две брони через хаб: Ханой/Хошимин + внутренний рейс, либо Астана/Алматы + рейс во Вьетнам.\n// Цена везде ПОЛНАЯ от Питера. Время — от вылета из Пулково до посадки у моря.\n//\n// ВАЖНО про коды: TP отвечает ГОРОДСКИМИ кодами (CXR -> NHA). В списках — то, что API ОТДАЁТ.\nconst SUF = ' Cmd'; // '' для крона, ' Cmd' для ветки команды\n\nconst WINDOW = { min: '2027-01-01', max: '2027-01-31' };\nconst LEGB_MAX = '2027-02-03';  // WINDOW.max + 72 ч: самая длинная стыковка (Алматы)\nconst ORIGIN = 'LED';\nconst GROUP = { NHA: 'nha', TBB: 'nha', UIH: 'nha', DLI: 'nha', DAD: 'dad', HUI: 'dad', VCL: 'dad' };\nconst GROUPS = {\n  nha: { title: 'Нячанг и рядом', main: 'NHA' },\n  dad: { title: 'Дананг и рядом', main: 'DAD' },\n};\nconst DST = Object.keys(GROUP);\n// Правила хабов. Брони отдельные: в Ханое/Хошимине — паспортный контроль, получить багаж,\n// перейти из международного терминала во внутренний и сдать заново — 4 ч минимум.\n// В Алматы у пользователя есть где бесплатно пожить, там стыковка до 72 ч и ночёвка не минус.\nconst HUB = {\n  HAN: { min: 4, max: 24, dst: DST, maxTr: 0 },\n  SGN: { min: 4, max: 24, dst: DST, maxTr: 0 },\n  NQZ: { min: 4, max: 48, dst: ['NHA', 'DAD'], maxTr: 1 },\n  ALA: { min: 4, max: 72, dst: ['NHA', 'DAD'], maxTr: 1, freeStay: true },\n};\nconst HUBS = Object.keys(HUB);\nconst OVERNIGHT_H = 12;     // стыковка дольше — нужна ночёвка\nconst FAST_H = 22;          // «⚡ быстро»: от Пулково до моря не дольше, ч\nconst MAX_TRIP_H = 48;      // дольше — не вариант вовсе (в выдаче бывают маршруты на 90 ч)\nconst MAX_THROUGH_TR = 2;   // один билет с 3 пересадками — тоже не вариант\nconst ASSUMED_LEG_H = 10;   // если TP не дал длительность первого плеча\nconst ASSUMED_DOM_H = 2;    // …и внутреннего\n\n// Коды, которые TP отдаёт не так, как мы спрашиваем.\nconst NORM = { CXR: 'NHA' };\nconst norm = c => NORM[c] || c;\n\nconst AIRLINES = {\n  SU: 'Аэрофлот', DP: 'Победа', S7: 'S7', U6: 'Уральские', WZ: 'Red Wings', '5N': 'Smartavia',\n  N4: 'Nordwind', FV: 'Россия', EK: 'Emirates', FZ: 'flydubai', EY: 'Etihad', QR: 'Qatar',\n  TK: 'Turkish', PC: 'Pegasus', HY: 'Uzbekistan', KC: 'Air Astana', DV: 'SCAT', FS: 'FlyArystan',\n  VJ: 'VietJet', VN: 'Vietnam Airlines', QH: 'Bamboo', VU: 'Vietravel', CZ: 'China Southern',\n  MU: 'China Eastern', CA: 'Air China', '3U': 'Sichuan', HU: 'Hainan', ZH: 'Shenzhen',\n  MF: 'Xiamen', TG: 'Thai Airways', FD: 'Thai AirAsia', XJ: 'Thai AirAsia X', AK: 'AirAsia',\n  D7: 'AirAsia X', MH: 'Malaysia Airlines', OD: 'Batik Air', SQ: 'Singapore', TR: 'Scoot',\n  '7C': 'Jeju Air', KE: 'Korean Air', OZ: 'Asiana', CX: 'Cathay Pacific', HX: 'Hong Kong Airlines',\n  AI: 'Air India', '6E': 'IndiGo', G9: 'Air Arabia', J2: 'AZAL', IQ: 'Qazaq Air', QB: 'Qanot Sharq',\n  C6: 'Centrum Air', JL: 'JAL', NH: 'ANA',\n};\nconst CITY = {\n  LED: 'Питер', HAN: 'Ханой', SGN: 'Хошимин', NQZ: 'Астана', ALA: 'Алматы',\n  NHA: 'Нячанг', TBB: 'Туихоа', UIH: 'Куинён', DLI: 'Далат', DAD: 'Дананг', HUI: 'Хюэ', VCL: 'Чулай',\n};\nconst name = c => CITY[c] || c;\n// винительный падеж — для фразы «через …», иначе получается «через Астана»\nconst VIA = { NQZ: 'Астану' };\nconst via = c => VIA[c] || name(c);\n\nconst inDepart = d => Boolean(d && d >= WINDOW.min && d <= WINDOW.max);\nconst inLegB = d => Boolean(d && d >= WINDOW.min && d <= LEGB_MAX);\nconst hours = ms => ms / 3600000;\nconst r1 = x => Math.round(x * 10) / 10;\n\n// --- 1. Разбор ответов Travelpayouts -----------------------------------------\nconst offers = [];\ntry {\n  for (const item of $('Travelpayouts' + SUF).all()) {\n    const r = item.json || {};\n    if (r.success === false) continue;\n    const rows = Array.isArray(r.data) ? r.data : (Array.isArray(r) ? r : []);\n    for (const t of rows) {\n      const depart_at = String(t.departure_at || t.depart_date || '');\n      const date = depart_at.slice(0, 10);\n      if (!inLegB(date)) continue;\n      const price = Number(t.price != null ? t.price : t.value);\n      if (!Number.isFinite(price) || price <= 0) continue;\n      const transfers = Number(t.transfers != null ? t.transfers : t.number_of_changes);\n      const dur = Number(t.duration_to || t.duration);\n      offers.push({\n        from: norm(t.origin), to: norm(t.destination), date, depart_at, price,\n        airline_code: t.airline || null,\n        airline: AIRLINES[t.airline] || t.airline || 'н/д',\n        flight: t.flight_number != null ? String(t.flight_number) : null,\n        transfers: Number.isFinite(transfers) ? transfers : null,\n        duration_min: Number.isFinite(dur) && dur > 0 ? dur : null,\n        in_depart: inDepart(date),\n        link: t.link || null,\n      });\n    }\n  }\n} catch (e) {}\n\n// один и тот же билет приходит и из запроса direct=true, и из общего — дубли не нужны\n{\n  const seen = new Set();\n  for (let i = offers.length - 1; i >= 0; i--) {\n    const o = offers[i];\n    const k = `${o.from}-${o.to}|${o.depart_at}|${o.airline_code}|${o.flight}|${o.price}`;\n    if (seen.has(k)) offers.splice(i, 1); else seen.add(k);\n  }\n}\n\nconst durH = (o, fallback) => o.duration_min != null ? o.duration_min / 60 : fallback;\nconst arrivalOf = (o, fallback) => {\n  const dep = new Date(o.depart_at);\n  if (isNaN(dep)) return null;\n  return new Date(dep.getTime() + durH(o, fallback) * 3600000);\n};\n// Самый дешёвый на дату — отдельно среди прямых и среди рейсов с пересадкой: иначе дешёвый\n// рейс с пересадкой прятал бы прямой на ту же дату.\nconst minByDate = (from, to, onlyDepartWindow, maxTr) => {\n  const byDate = {};\n  for (const o of offers) {\n    if (o.from !== from || o.to !== to) continue;\n    if (onlyDepartWindow && !o.in_depart) continue;\n    if (maxTr != null && (o.transfers == null || o.transfers > maxTr)) continue;\n    const k = o.date + (o.transfers === 0 ? '|d' : '|c');\n    if (!byDate[k] || o.price < byDate[k].price) byDate[k] = o;\n  }\n  return Object.values(byDate);\n};\n\n// --- 2. Варианты: один билет и две брони -------------------------------------\nconst options = [];\nfor (const dst of DST) {\n  for (const o of minByDate(ORIGIN, dst, true, MAX_THROUGH_TR)) {\n    const total = durH(o, null);\n    if (total != null && total > MAX_TRIP_H) continue;\n    options.push({\n      mode: 'through', to: dst, group: GROUP[dst], price: o.price, date: o.date,\n      total_h: total != null ? r1(total) : null, legs: [o],\n      airline_code: o.airline_code, airline: o.airline,\n    });\n  }\n}\n// Стыковку проверяем по времени вылета и прилёта, а не по датам: иначе получаются\n// схемы, где второй рейс улетает раньше, чем приземлился первый.\nfor (const hub of HUBS) {\n  const H = HUB[hub];\n  const legA = minByDate(ORIGIN, hub, true, 2);\n  if (!legA.length) continue;\n  for (const dst of H.dst) {\n    const legB = minByDate(hub, dst, false, H.maxTr);\n    if (!legB.length) continue;\n    for (const a of legA) {\n      const arr = arrivalOf(a, ASSUMED_LEG_H);\n      if (!arr) continue;\n      for (const b of legB) {\n        const dep = new Date(b.depart_at);\n        if (isNaN(dep)) continue;\n        const gap = hours(dep - arr);\n        if (gap < H.min || gap > H.max) continue;\n        const end = arrivalOf(b, ASSUMED_DOM_H);\n        const total = hours(end - new Date(a.depart_at));\n        // предел по времени — на дорогу, а не на отдых у своих в Алматы\n        if (total - (H.freeStay ? gap : 0) > MAX_TRIP_H) continue;\n        const overnight = gap > OVERNIGHT_H;\n        options.push({\n          mode: 'self', to: dst, group: GROUP[dst], price: a.price + b.price, date: a.date,\n          total_h: r1(total), legs: [a, b],\n          hub, hub_city: name(hub), hub_via: via(hub), layover_h: r1(gap),\n          overnight, free_stay: overnight && Boolean(H.freeStay),\n          airline_code: a.airline_code, airline: `${a.airline} + ${b.airline}`,\n        });\n      }\n    }\n  }\n}\n// при равной цене выше тот, что быстрее, — так выбор категории детерминирован\noptions.sort((x, y) => (x.price - y.price) || ((x.total_h || 99) - (y.total_h || 99)));\n\n// --- 3. Категории по регионам ------------------------------------------------\n//   best    — лучшая цена, любой способ;\n//   main    — лучшая цена до самого Нячанга / Дананга (соседи — это ещё автобус или такси);\n//   through — лучшая цена одним билетом: без риска отдельных броней;\n//   fast    — лучшая цена с дорогой до FAST_H часов.\nconst cats = {};\nfor (const [g, G] of Object.entries(GROUPS)) {\n  const list = options.filter(o => o.group === g);\n  if (!list.length) { cats[g] = null; continue; }\n  cats[g] = {\n    group: g, title: G.title, main: G.main, count: list.length,\n    best: list[0],\n    main_best: list.find(o => o.to === G.main) || null,\n    through: list.find(o => o.mode === 'through') || null,\n    fast: list.find(o => o.total_h != null && o.total_h <= FAST_H) || null,\n  };\n}\n\n// Самые дешёвые внутренние рейсы хаб -> главный город региона в окне. Нужны живой ветке:\n// tutu обходит «Питер -> Ханой/Хошимин», к той цене надо прибавлять второе плечо.\nconst dom_feed = {};\nfor (const hub of ['HAN', 'SGN']) for (const dst of ['NHA', 'DAD']) {\n  const f = offers.filter(x => x.from === hub && x.to === dst && x.transfers === 0 && x.in_depart)\n    .sort((a, b) => a.price - b.price)[0];\n  if (f) dom_feed[`${hub}-${dst}`] = { price: f.price, date: f.date, airline: f.airline };\n}\n\n// --- 4. Архив цен -------------------------------------------------------------\nconst history = {}, historyWin = {};\nconst pushHist = (key, price, date) => {\n  if (!Number.isFinite(price) || price <= 0) return;\n  (history[key] = history[key] || []).push(price);\n  if (inDepart(date)) (historyWin[key] = historyWin[key] || []).push(price);\n};\ntry {\n  for (const item of $('TP History' + SUF).all()) {\n    const r = item.json || {};\n    if (r.success === false || !Array.isArray(r.data)) continue;\n    for (const t of r.data) {\n      if (!t || !t.origin || !t.destination || t.return_date) continue;\n      pushHist(`${norm(t.origin)}-${norm(t.destination)}`,\n               Number(t.value != null ? t.value : t.price),\n               String(t.depart_date || '').slice(0, 10));\n    }\n  }\n} catch (e) {}\nconst MIN_SAMPLE = 10;\nconst stats = {};\nfor (const key of Object.keys(history)) {\n  const win = historyWin[key] || [];\n  const useWin = win.length >= MIN_SAMPLE;\n  const s = (useWin ? win : history[key]).slice().sort((a, b) => a - b);\n  stats[key] = { min: s[0], median: s[Math.floor(s.length / 2)], count: s.length,\n                 scope: useWin ? 'наши даты' : 'все даты' };\n}\n\n// --- 5. Сводка по пунктам ----------------------------------------------------\n// по каждому городу: лучший вариант, лучший одним билетом, лучшая связка через каждый хаб\nconst dests = {};\nfor (const dst of DST) {\n  const list = options.filter(o => o.to === dst);\n  if (!list.length) continue;\n  const perHub = {};\n  for (const o of list) if (o.mode === 'self' && !perHub[o.hub]) perHub[o.hub] = o;\n  dests[dst] = {\n    dst, city: name(dst), group: GROUP[dst], count: list.length,\n    best: list[0],\n    through: list.find(o => o.mode === 'through') || null,\n    hubs: Object.values(perHub),\n  };\n}\n// Доска /dates: лучший вариант на каждую дату вылета из Питера по каждому пункту.\n// Крону не нужна, а execution data раздувает — только в ветке команды.\nconst byDate = {}, throughByDate = {};\nif (SUF) {\n  for (const o of options) {\n    if (!o.legs[0].in_depart) continue;\n    const cell = (byDate[o.date] = byDate[o.date] || {});\n    if (!cell[o.to]) cell[o.to] = o;   // options отсортированы — первый = самый дешёвый\n    if (o.mode === 'through' && !throughByDate[o.date]) throughByDate[o.date] = o;\n  }\n}\n\nreturn [{ json: {\n  window: WINDOW, legb_max: LEGB_MAX, origin: ORIGIN, hubs: HUBS, groups: GROUPS,\n  fast_h: FAST_H, cats, dests, byDate, throughByDate, dom_feed, stats,\n  best: options[0] || null, count: offers.length, optionCount: options.length,\n} }];"
+      }
+    },
+    {
+      "id": "8e03992a-eb97-4927-b1c0-d3a514600e13",
+      "name": "Is /dates",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1740,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-dates-cmd",
+              "leftValue": "={{ ($('On Command').first().json.message || {}).text || '' }}",
+              "rightValue": "/dates",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "351f1626-417c-4a9d-8cc5-dc5fad31e436",
+      "name": "Format Dates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1960,
+        180
+      ],
+      "parameters": {
+        "jsCode": "// Ответ на /dates — календарь месяца по региону Нячанга (кнопка внизу переключает на Дананг).\n//   /dates     — календарь, под ним три самых дешёвых дня кнопками;\n//   /dates 17  — сразу подробности 17-го числа.\n// Снимок собирает Build Cal (staticData.cal); здесь только выбираем, что показать.\n// layout: 'cal' → Telegram Dates (сетка + кнопки дней), '2btn' → Telegram Day.\nconst msg = $('On Command').first().json.message || {};\nconst chat_id = msg.chat.id;\nconst cal = $getWorkflowStaticData('global').cal || {};\n\n// поля для раскладки «календарь» — те же, что собирает Nav\nconst calView = g => {\n  const r = (cal.regions || {})[g] || { text: 'Календаря пока нет — попробуй ещё раз через минуту.', days: [] };\n  const other = g === 'nha' ? 'dad' : 'nha';\n  const d = i => r.days[i] || null;\n  const btn = i => d(i) ? { t: d(i).label, c: `dy:${g}:${d(i).date.slice(5).replace('-', '')}` } : { t: '—', c: 'nop:' };\n  const [b1, b2, b3] = [btn(0), btn(1), btn(2)];\n  return { layout: 'cal', text: r.text,\n           d1t: b1.t, d1c: b1.c, d2t: b2.t, d2c: b2.c, d3t: b3.t, d3c: b3.c,\n           ot: other === 'dad' ? '🏖 Дананг-регион' : '🏖 Нячанг-регион', oc: `cal:${other}` };\n};\n\nconst arg = (String(msg.text || '').split(/\\s+/)[1] || '').replace(/\\D/g, '');\nconst day = Number(arg);\nif (arg && day >= 1 && day <= 31 && cal.month) {\n  const date = `${cal.month}-${String(day).padStart(2, '0')}`;\n  const v = (cal.days || {})[date];\n  return [{ json: { chat_id, layout: '2btn',\n    text: v ? v.text : `${day}-е число вне окна мониторинга.`,\n    b1t: '📅 Календарь', b1c: 'cal:nha',\n    b2t: v && v.rc ? '🔄 Проверить цену' : '⬅️ Обзор', b2c: v && v.rc ? v.rc : 'pv:' } }];\n}\nreturn [{ json: { chat_id, ...calView('nha') } }];"
+      }
+    },
+    {
+      "id": "6333ad28-8069-4136-ab4c-7d60b694c3cd",
+      "name": "Telegram Dates",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2400,
+        180
+      ],
+      "webhookId": "fwvn3-dates-hook",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.d1t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.d1c }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $json.d2t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.d2c }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $json.d3t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.d3c }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.ot }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.oc }}"
+                    }
+                  },
+                  {
+                    "text": "📆 Другой день",
+                    "additionalFields": {
+                      "callback_data": "dh:"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "7224d083-3c2e-4b8a-87e2-73c60c777d44",
+      "name": "Tutu Queries Cmd",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1960,
+        320
+      ],
+      "parameters": {
+        "jsCode": "// Живой поиск tutu под /prices — международное плечо из Питера лучшего варианта по каждому\n// городу (Питер → хаб или Питер → город одним билетом), ровно на его дату. Внутренние рейсы\n// не спрашиваем: они дешёвые и стабильные, а постоянный обход международных плеч ведёт\n// ветка Live Queries — /prices показывает и её доску из staticData.\n// Запросов — по числу уникальных плеч (до 7), и только по команде.\nconst a = $('Aggregate Cmd').first().json;\nconst TUTU_GEO = { LED: 75, HAN: 452, SGN: 458, NQZ: 128, ALA: 117,\n                   NHA: 2161, TBB: 2173, UIH: 2157, DLI: 2150, DAD: 2151, HUI: 2175, VCL: 2172 };\n\nconst uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {\n  const r = Math.random() * 16 | 0;\n  return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);\n});\nconst body = (from, to, date) => JSON.stringify({\n  passengers: { child: 0, infant: 0, full: 1 }, serviceClass: 'Y',\n  routes: [{ departureCityId: from, arrivalCityId: to, departureDate: date }],\n  searchId: uuid(), sessionId: uuid(), pageId: 'n8nflightwatch',\n  userData: {}, source: 'offers',\n  dynamicFilters: { optionFilters: [], rangeFilters: [], buttonFilters: [], shortcuts: [], switchFilters: [] },\n  offset: 0, limit: 100, isNewSearch: true,   // без limit tutu отдаёт только первые 10 предложений\n});\n\nconst seen = new Set();\nconst out = [];\nfor (const d of Object.values(a.dests || {})) {\n  const l = d.best && d.best.legs[0];\n  if (!l || !TUTU_GEO[l.from] || !TUTU_GEO[l.to]) continue;\n  const key = `${l.from}-${l.to}:${l.date}`;\n  if (seen.has(key)) continue;\n  seen.add(key);\n  out.push({ json: { key, date: l.date, body: body(TUTU_GEO[l.from], TUTU_GEO[l.to], l.date) } });\n}\n// пустой выход обрубил бы ветку и /prices остался бы без ответа\nif (!out.length) out.push({ json: { key: null, date: a.window.min, body: body(75, 452, a.window.min) } });\nreturn out;"
+      }
+    },
+    {
+      "id": "400d77f8-8287-4d6b-8175-44075496965a",
+      "name": "Tutu Cmd",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2180,
+        320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://offers-api.tutu.ru/avia/offers/v2",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain;charset=UTF-8",
+        "body": "={{ $json.body }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            },
+            {
+              "name": "Referer",
+              "value": "https://avia.tutu.ru/"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/plain, */*"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "batching": {
+            "batch": {
+              "batchSize": 2,
+              "batchInterval": 800
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ff93dd7c-83e2-4f24-854d-617f286dac29",
+      "name": "AirHint Queries Cmd",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        320
+      ],
+      "parameters": {
+        "jsCode": "// Запросы в AirHint под ответ на /prices: по одному на регион, по международному плечу его\n// лучшего варианта (Питер → хаб или Питер → город). Сумму двух броней сервис не предсказывает,\n// а основная цена — именно международное плечо. Только по команде: на кроне в AirHint ходим\n// лишь вместе с алертом.\nconst a = $('Aggregate Cmd').first().json;\nconst out = [];\nfor (const [g, c] of Object.entries(a.cats || {})) {\n  const l = c && c.best && c.best.legs[0];\n  if (!l) continue;\n  out.push({ json: {\n    key: g, ah_airline: l.airline_code || 'XX',\n    ah_origin: l.from, ah_dst: l.to, ah_date: l.date, ah_price: Math.round(l.price),\n  } });\n}\n// пустой выход обрубил бы ветку и /prices остался бы без ответа\nif (!out.length) {\n  out.push({ json: { key: null, ah_airline: 'XX', ah_origin: 'LED', ah_dst: 'HAN',\n                     ah_date: a.window ? a.window.min : '2027-01-01', ah_price: 0 } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "c8603087-b1ab-4046-aacc-c15b5847669c",
+      "name": "AirHint Cmd",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2620,
+        320
+      ],
+      "parameters": {
+        "url": "=https://www.airhint.com/predict/{{ $json.ah_airline }}/{{ $json.ah_origin }}/{{ $json.ah_dst }}/{{ $json.ah_date }}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "price",
+              "value": "={{ $json.ah_price }}"
+            },
+            {
+              "name": "currency",
+              "value": "RUB"
+            },
+            {
+              "name": "passengers",
+              "value": "1"
+            },
+            {
+              "name": "cabin_class",
+              "value": "Y"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            },
+            {
+              "name": "Referer",
+              "value": "https://www.airhint.com/ru"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/javascript, */*; q=0.01"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1200
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ea78087c-fd43-4dc2-85bf-366635f84f75",
+      "name": "Format Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2840,
+        320
+      ],
+      "parameters": {
+        "jsCode": "// Ответ на /prices — обзор в 4 строки и кнопки: 🏖 Нячанг / 🏖 Дананг / 📅 Даты.\n// Регион (по строке на город) и город (плечи, tutu, одним билетом, хабы) собираются здесь же и\n// кладутся в staticData.view — кнопки отдаёт нода Nav правкой этого же сообщения, без запросов.\nconst a = $('Aggregate Cmd').first().json;\nconst chat_id = $('On Command').first().json.message.chat.id;\nconst THRESHOLD = 45000;   // 🔥 тот же порог, что в Prepare\n\nconst MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн',\n                'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];\nconst dm = iso => {\n  const p = String(iso).slice(0, 10).split('-');\n  return p.length === 3 ? `${Number(p[2])} ${MONTHS[Number(p[1]) - 1]}` : iso;\n};\nconst rub = n => String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ') + ' ₽';\nconst CITY = {\n  LED: 'Питер', HAN: 'Ханой', SGN: 'Хошимин', NQZ: 'Астана', ALA: 'Алматы',\n  NHA: 'Нячанг', TBB: 'Туихоа', UIH: 'Куинён', DLI: 'Далат', DAD: 'Дананг', HUI: 'Хюэ', VCL: 'Чулай',\n};\nconst city = c => CITY[c] || c;\nconst stops = o => o.transfers === 0 ? 'прямой'\n  : o.transfers > 0 ? `${o.transfers} пересадк${o.transfers === 1 ? 'а' : 'и'}` : '';\n// Где ОБЫЧНО пересадка у перевозчика (его база). Кэш Aviasales городов пересадки не отдаёт,\n// поэтому это догадка — и в тексте она так и подписана: «обычно в …». Нет в списке — не пишем.\nconst AIRLINE_HUB = {\n  'Аэрофлот': 'Москве', 'Победа': 'Москве', 'Уральские': 'Екатеринбурге',\n  'Emirates': 'Дубае', 'flydubai': 'Дубае', 'Etihad': 'Абу-Даби', 'Qatar': 'Дохе', 'Air Arabia': 'Шардже',\n  'Turkish': 'Стамбуле', 'Pegasus': 'Стамбуле', 'AZAL': 'Баку',\n  'Uzbekistan': 'Ташкенте', 'Centrum Air': 'Ташкенте', 'Qanot Sharq': 'Ташкенте', 'Air Astana': 'Астане или Алматы',\n  'VietJet': 'Ханое или Хошимине', 'Vietnam Airlines': 'Ханое или Хошимине',\n  'China Southern': 'Гуанчжоу', 'China Eastern': 'Шанхае', 'Air China': 'Пекине', 'Sichuan': 'Чэнду',\n  'Shenzhen': 'Шэньчжэне', 'Xiamen': 'Сямэне',\n  'Thai Airways': 'Бангкоке', 'Thai AirAsia': 'Бангкоке', 'Thai AirAsia X': 'Бангкоке',\n  'AirAsia': 'Куала-Лумпуре', 'AirAsia X': 'Куала-Лумпуре', 'Malaysia Airlines': 'Куала-Лумпуре', 'Batik Air': 'Куала-Лумпуре',\n  'Singapore': 'Сингапуре', 'Scoot': 'Сингапуре', 'Korean Air': 'Сеуле', 'Asiana': 'Сеуле',\n  'Cathay Pacific': 'Гонконге', 'Hong Kong Airlines': 'Гонконге', 'Air India': 'Дели', 'JAL': 'Токио', 'ANA': 'Токио',\n};\nconst hubOf = l => l && l.transfers > 0 && AIRLINE_HUB[l.airline]\n  ? (l.transfers === 1 ? `обычно в ${AIRLINE_HUB[l.airline]}` : `первая обычно в ${AIRLINE_HUB[l.airline]}`) : '';\nconst stopsHub = l => stops(l) + (hubOf(l) ? `, ${hubOf(l)}` : '');\nconst leg = l => `${city(l.from)} → ${city(l.to)} ${rub(l.price)} · ${dm(l.date)} · ${l.airline}` +\n  (stops(l) ? ` · ${stopsHub(l)}` : '');\nconst fire = p => p <= THRESHOLD ? ' 🔥' : '';\nconst trip = o => o.total_h != null ? `, в пути ${Math.round(o.total_h)} ч` : '';\nconst optLine = o => o.mode === 'self'\n  ? `${rub(o.price)}${fire(o.price)} через ${o.hub_via}${trip(o)}: ${leg(o.legs[0])} + ${leg(o.legs[1])}, ` +\n    `стыковка ${o.layover_h} ч${o.free_stay ? ' 🏠' : o.overnight ? ' 🛌' : ''}`\n  : `${rub(o.price)}${fire(o.price)} одним билетом${trip(o)}: ${leg(o.legs[0])}`;\n\n// AirHint по регионам: запросы и ответы — по индексу (continueRegularOutput)\nconst ah = {};\ntry {\n  const q = $('AirHint Queries Cmd').all();\n  const resp = $('AirHint Cmd').all();\n  q.forEach((item, i) => {\n    const r = resp[i] ? resp[i].json : null;\n    if (item.json.key && r && !r.error) ah[item.json.key] = { ...r, q: item.json };\n  });\n} catch (e) {}\nconst ahLine = g => {\n  const r = ah[g];\n  if (!r) return '';\n  const pr = Array.isArray(r.price_range) && r.price_range.length >= 3 ? r.price_range : null;\n  if (!r.suggestion && !pr) return '';\n  const verdict = r.suggestion === 'Buy' ? 'брать'\n    : r.suggestion === 'Wait' ? 'советует подождать' : String(r.suggestion || '');\n  let line = `  🔮 AirHint, ${city(r.q.ah_origin)} → ${city(r.q.ah_dst)}: ${verdict}`;\n  // вилка по маршруту, не по дате — проверено 27.08.2026\n  if (pr) line += `, по маршруту обычно ${rub(pr[0])} – ${rub(pr[1])} (типично ${rub(pr[2])})`;\n  return line + `\\n`;\n};\n\n// tutu: живой поиск международного плеча лучших вариантов (по индексу, как AirHint)\n// аэропорт пересадки → город (копия словаря из Live Check — правьте в обоих местах)\nconst AP = { SVO: 'Москве', DME: 'Москве', VKO: 'Москве', ZIA: 'Москве', AUH: 'Абу-Даби', DXB: 'Дубае',\n  DWC: 'Дубае', SHJ: 'Шардже', DOH: 'Дохе', IST: 'Стамбуле', SAW: 'Стамбуле', GYD: 'Баку', TAS: 'Ташкенте',\n  NQZ: 'Астане', TSE: 'Астане', ALA: 'Алматы', OVB: 'Новосибирске', SVX: 'Екатеринбурге', KJA: 'Красноярске',\n  IKT: 'Иркутске', VVO: 'Владивостоке', HAN: 'Ханое', SGN: 'Хошимине', CAN: 'Гуанчжоу', PVG: 'Шанхае',\n  SHA: 'Шанхае', PEK: 'Пекине', PKX: 'Пекине', CTU: 'Чэнду', TFU: 'Чэнду', SZX: 'Шэньчжэне', XMN: 'Сямэне',\n  URC: 'Урумчи', HKG: 'Гонконге', BKK: 'Бангкоке', DMK: 'Бангкоке', KUL: 'Куала-Лумпуре', SIN: 'Сингапуре',\n  ICN: 'Сеуле', DEL: 'Дели', NRT: 'Токио', HND: 'Токио' };\nconst viaTxt = t => !t.transfers ? 'прямой'\n  : (t.via && t.via.length ? `пересадка в ${t.via.map(x => AP[x] || x).join(' и ')}` : `пересадок ${t.transfers}`);\nconst tutu = {};\ntry {\n  const parse = raw => {\n    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;\n    const dd = Array.isArray(arr) ? arr[0] : arr;\n    if (!dd || !dd.offers) return null;\n    const carriers = {};\n    for (const [k, v] of Object.entries(dd.dictionary.common.carriers || {})) carriers[k] = v.name || v.code || k;\n    const points = {};\n    for (const [k, v] of Object.entries((dd.dictionary.avia || {}).points || {})) points[k] = v.airportCode;\n    const segs = dd.dictionary.common.segments || {}, routes = dd.dictionary.common.routes || {};\n    let best = null;\n    for (const o of Object.values((dd.offers || {}).actual || {})) {\n      const prices = (o.offerVariants || []).map(v => v.price && v.price.value)\n        .filter(p => p && p.amount && p.fraction).map(p => p.amount / p.fraction);\n      if (!prices.length) continue;\n      const price = Math.min(...prices);\n      const ids = [];\n      for (const rid of (o.routeIds || [])) for (const sid of ((routes[rid] || {}).segmentIds || [rid])) if (segs[sid]) ids.push(sid);\n      if (!ids.length || ids.length > 3) continue;   // 3+ пересадки — не вариант\n      const s = segs[ids[0]];\n      const car = (s.carriers || []).find(c => c.type === 'marketing') || (s.carriers || [])[0];\n      if (!best || price < best.price) {\n        // сегменты по времени вылета, пересадка = прилёт каждого сегмента, кроме последнего\n        const ord = ids.map(id => segs[id]).sort((x, y) => String(x.departureDateTime) < String(y.departureDateTime) ? -1 : 1);\n        best = { price, transfers: ids.length - 1, carrier: (car && carriers[car.id]) || s.voyageNumber || 'н/д',\n                 via: ord.slice(0, -1).map(x => points[String(x.arrivalGeoPointId)]).filter(Boolean) };\n      }\n    }\n    return best;\n  };\n  const q = $('Tutu Queries Cmd').all();\n  const resp = $('Tutu Cmd').all();\n  q.forEach((item, i) => {\n    if (!item.json.key || !resp[i]) return;\n    const raw = resp[i].json && (resp[i].json.data != null ? resp[i].json.data : resp[i].json);\n    const b = parse(raw);\n    if (b) tutu[item.json.key] = b;\n  });\n} catch (e) {}\nconst tutuLine = o => {\n  const l = o && o.legs[0];\n  const t = l && tutu[`${l.from}-${l.to}:${l.date}`];\n  return t ? `    🔎 tutu сейчас ${city(l.from)} → ${city(l.to)} ${dm(l.date)}: ${rub(t.price)} · ${t.carrier}` +\n             ` · ${viaTxt(t)}\\n` : '';\n};\n\nconst now = new Date(Date.now() + 3 * 3600000).toISOString();   // время — московское\nconst stamp = `${dm(now.slice(0, 10))} ${now.slice(11, 16)} мск`;\nconst num = n => String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ');\nconst SHORT = { nha: 'Нячанг-р.', dad: 'Дананг-р.' };\nconst cbLeg = l => `${l.from}-${l.to}-${String(l.date).slice(2).replace(/-/g, '')}`;\nconst rcOf = o => o ? `rc:${o.legs.map(cbLeg).join(':')}:${Math.round(o.price)}` : null;\nconst via = o => o.mode === 'self' ? `×2 ${o.hub_city}` : 'одним билетом';\n\n// ---------- обзор: по 2 строки на вариант, без сокращений ----------\n// Первая строка — КУДА прилетаешь и сколько; вторая — КАК (дата, сколько броней, кто везёт, часы).\n// Соседний город подписываем расстоянием, иначе «Хюэ» в строке Дананга непонятен.\nconst NEAR = { TBB: '~120 км до Нячанга', UIH: '~220 км до Нячанга', DLI: '~140 км до Нячанга',\n               HUI: '~100 км до Дананга', VCL: '~110 км до Дананга' };\nconst where = o => `${city(o.to)}${NEAR[o.to] ? ` (${NEAR[o.to]})` : ''}`;\nconst hrs = o => o.total_h != null ? `, ${Math.round(o.total_h)} ч в пути` : '';\nconst how = o => o.mode === 'self'\n  ? `2 брони через ${o.hub_via}: ` +\n    o.legs.map(l => `${l.airline}${hubOf(l) ? ` (пересадка ${hubOf(l)})` : ''}`).join(' + ') + hrs(o)\n  : `${o.airline}${o.legs[0] && stops(o.legs[0]) ? `, ${stopsHub(o.legs[0])}` : ''}${hrs(o)}`;\nconst cats = a.cats || {};\nlet overview = `<b>✈️ Питер → Вьетнам, вылет ${dm(a.window.min)} – ${dm(a.window.max)}</b>\\n`;\nlet bestThrough = null;\nfor (const [g, G] of Object.entries(a.groups || {})) {\n  const c = cats[g];\n  if (!c || !c.best) { overview += `🏖 ${G.title}: вариантов нет\\n`; continue; }\n  const o = c.best;\n  overview += `🏖 ${where(o)} — <b>${rub(o.price)}</b>${fire(o.price)}\\n` +\n    `      ${dm(o.date)} · ${how(o)}\\n`;\n  // «одним билетом» показываем, только если это НЕ тот же вариант и он чем-то лучше (обычно надёжнее)\n  if (c.through && c.through !== c.best && (!bestThrough || c.through.price < bestThrough.price)) bestThrough = c.through;\n}\nif (bestThrough) overview += `🎫 ${where(bestThrough)} одним билетом — <b>${rub(bestThrough.price)}</b>${fire(bestThrough.price)}\\n` +\n  `      ${dm(bestThrough.date)} · ${how(bestThrough)}\\n`;\noverview += `<i>цены на 1 чел. · 🔥 до ${num(THRESHOLD)} ₽ · 2 брони = стыковка на твой риск · ` +\n  `кэш Aviasales ${stamp}</i>`;\n\n// ---------- регион: по строке на город ----------\nconst regions = {};\nfor (const [g, G] of Object.entries(a.groups || {})) {\n  const list = Object.values(a.dests || {}).filter(d => d.group === g).sort((x, y) => x.best.price - y.best.price);\n  let t = `<b>🏖 ${G.title}</b>  <i>лучшее по городам</i>\\n`;\n  if (!list.length) t += 'Вариантов нет.\\n';\n  else {\n    t += list.map(d => {\n      const o = d.best;\n      return `🏖 ${where(o)} — <b>${rub(o.price)}</b>${fire(o.price)}\\n      ${dm(o.date)} · ${how(o)}`;\n    }).join('\\n') + '\\n';\n    // живой tutu по международному плечу лучших вариантов (по одной строке на уникальное плечо)\n    const seen = new Set();\n    for (const d of list) {\n      const l = d.best.legs[0];\n      const k = `${l.from}-${l.to}:${l.date}`;\n      if (seen.has(k) || !tutu[k]) continue;\n      seen.add(k);\n      t += `🔴 tutu сейчас ${city(l.from)} → ${city(l.to)} ${dm(l.date)}: ${rub(tutu[k].price)} · ${tutu[k].carrier} · ${viaTxt(tutu[k])}\\n`;\n    }\n  }\n  t += ahLine(g).replace(/^ +/, '');\n  t += `<i>цены на 1 чел. · 2 брони = стыковка на твой риск · кэш Aviasales ${stamp} · тап по городу — подробности</i>`;\n  regions[g] = t;\n}\n\n// ---------- город: всё, что знаем ----------\nconst cities = {};\nfor (const d of Object.values(a.dests || {})) {\n  const o = d.best;\n  const hmm = iso => String(iso || '').slice(11, 16);\n  const legFull = (n, l) => `${n}${city(l.from)} → ${city(l.to)} ${rub(l.price)} · ${dm(l.date)} ${hmm(l.depart_at)} · ${l.airline}` +\n    (stops(l) ? ` · ${stopsHub(l)}` : '');\n  let t = `<b>${d.city} — ${rub(o.price)}</b>${fire(o.price)} · ${dm(o.date)} · ` +\n    `${o.mode === 'self' ? `через ${o.hub_via}` : 'одним билетом'}${o.total_h != null ? ` · ${Math.round(o.total_h)} ч в пути` : ''}\\n`;\n  if (o.mode === 'self') {\n    t += `${legFull('1) ', o.legs[0])}\\n${legFull('2) ', o.legs[1])}\\n` +\n      `стыковка ${o.layover_h} ч${o.free_stay ? ' 🏠 ночуем у своих' : o.overnight ? ' 🛌 нужна ночёвка' : ''}\\n`;\n  } else {\n    t += `${legFull('', o.legs[0])}\\n`;\n  }\n  t += tutuLine(o).replace(/^ +/, '');\n  if (d.through && d.best.mode !== 'through') {\n    t += `🎫 одним билетом: ${rub(d.through.price)} · ${dm(d.through.date)} · ${d.through.airline}` +\n         (stops(d.through.legs[0]) ? ` · ${stopsHub(d.through.legs[0])}` : '') + trip(d.through) + `\\n`;\n  }\n  const others = (d.hubs || []).filter(o => o !== d.best && !(d.best.mode === 'self' && o.hub === d.best.hub));\n  if (others.length) t += `Через другие хабы: ` + others.map(o => `${o.hub_city} ${num(o.price)}`).join(' · ') + `\\n`;\n  t += `<i>кэш Aviasales на ${stamp}; «через …» — две отдельные брони</i>`;\n  cities[d.dst] = { text: t, group: d.group, rc: rcOf(d.best) };\n}\n\n$getWorkflowStaticData('global').view = { ts: Date.now(), overview, regions, cities };\nreturn [{ json: { chat_id, text: overview } }];"
+      }
+    },
+    {
+      "id": "87e4a9a7-70a2-47e6-9337-00418163be93",
+      "name": "Telegram Reply",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3060,
+        320
+      ],
+      "webhookId": "fwvn3-reply-hook",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "🏖 Нячанг",
+                    "additionalFields": {
+                      "callback_data": "rg:nha"
+                    }
+                  },
+                  {
+                    "text": "🏖 Дананг",
+                    "additionalFields": {
+                      "callback_data": "rg:dad"
+                    }
+                  },
+                  {
+                    "text": "📅 Даты",
+                    "additionalFields": {
+                      "callback_data": "cal:nha"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "b9089cd0-d357-4b51-9587-de786f71c52e",
+      "name": "Is Recheck",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        640,
+        480
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-recheck",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "rc:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fab807da-8f35-4a09-aaf5-556929c106af",
+      "name": "Answer Callback",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        860,
+        480
+      ],
+      "parameters": {
+        "resource": "callback",
+        "operation": "answerQuery",
+        "queryId": "={{ $json.callback_query.id }}",
+        "additionalFields": {
+          "text": "Проверяю цены…"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "02b933d6-fed2-4a2d-8190-d24cd8d69165",
+      "name": "Recheck Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1080,
+        480
+      ],
+      "parameters": {
+        "jsCode": "// ===== Кнопка «🔄 Проверить цену» под алертом =====\n// Разбирает callback_data кнопки и раскладывает её на плечи — по элементу на плечо.\n// Формат (его собирают Prepare и Live Check, лимит Telegram — 64 байта):\n//   rc:<FROM>-<TO>-<ГГММДД>[:<FROM>-<TO>-<ГГММДД>]:<цена из алерта>\n// Проверяем РОВНО те плечи и даты, что были в алерте, а не ищем лучший вариант заново:\n// смысл кнопки — «тот билет ещё жив и сколько он стоит сейчас», для обзора есть /prices.\nconst upd = $('On Command').first().json;\nconst cq = upd.callback_query || {};\nconst parts = String(cq.data || '').split(':').slice(1);\n\nconst legs = [];\nlet alert_price = null;\nfor (const p of parts) {\n  const m = /^([A-Z]{3})-([A-Z]{3})-(\\d{2})(\\d{2})(\\d{2})$/.exec(p);\n  if (m) legs.push({ origin: m[1], destination: m[2], date: `20${m[3]}-${m[4]}-${m[5]}` });\n  else if (/^\\d+$/.test(p)) alert_price = Number(p);\n}\n\nconst msg = cq.message || {};\nreturn legs.map((l, i) => ({ json: {\n  ...l, leg: i, alert_price, cb: cq.data,\n  chat_id: String((msg.chat || {}).id || (cq.from || {}).id || ''),\n  message_id: msg.message_id || null,\n} }));\n"
+      }
+    },
+    {
+      "id": "ba379094-1fa3-4ec7-91ea-a07709be8f2a",
+      "name": "TP Recheck",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1300,
+        480
+      ],
+      "parameters": {
+        "url": "https://api.travelpayouts.com/aviasales/v3/prices_for_dates",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "origin",
+              "value": "={{ $json.origin }}"
+            },
+            {
+              "name": "destination",
+              "value": "={{ $json.destination }}"
+            },
+            {
+              "name": "departure_at",
+              "value": "={{ $json.date }}"
+            },
+            {
+              "name": "currency",
+              "value": "rub"
+            },
+            {
+              "name": "one_way",
+              "value": "true"
+            },
+            {
+              "name": "direct",
+              "value": "false"
+            },
+            {
+              "name": "sorting",
+              "value": "price"
+            },
+            {
+              "name": "market",
+              "value": "ru"
+            },
+            {
+              "name": "limit",
+              "value": "1000"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 400
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "F6BXX0xCsKy7qfoO",
+          "name": "Travelpayouts"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0355a490-937a-42ba-8c6a-b0c9671ef287",
+      "name": "Tutu Recheck Queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        480
+      ],
+      "parameters": {
+        "jsCode": "// Живой поиск tutu по тем же плечам, что ушли в Travelpayouts. geo_id тути — внутренние\n// id, не IATA (поле `id` из suggest: avia.tutu.ru/suggest/city/v5/?name=…&direction=to).\nconst TUTU_GEO = { LED: 75, HAN: 452, SGN: 458, NQZ: 128, ALA: 117,\n                   NHA: 2161, TBB: 2173, UIH: 2157, DLI: 2150, DAD: 2151, HUI: 2175, VCL: 2172 };\n\nconst uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {\n  const r = Math.random() * 16 | 0;\n  return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);\n});\nconst body = (from, to, date) => JSON.stringify({\n  passengers: { child: 0, infant: 0, full: 1 }, serviceClass: 'Y',\n  routes: [{ departureCityId: from, arrivalCityId: to, departureDate: date }],\n  searchId: uuid(), sessionId: uuid(), pageId: 'n8nflightwatch',\n  userData: {}, source: 'offers',\n  dynamicFilters: { optionFilters: [], rangeFilters: [], buttonFilters: [], shortcuts: [], switchFilters: [] },\n  offset: 0, limit: 100, isNewSearch: true,   // без limit tutu отдаёт только первые 10 предложений\n});\n\nconst legs = $('Recheck Queries').all().map(i => i.json);\nconst out = [];\nfor (const l of legs) {\n  if (!TUTU_GEO[l.origin] || !TUTU_GEO[l.destination]) continue;\n  out.push({ json: { leg: l.leg, body: body(TUTU_GEO[l.origin], TUTU_GEO[l.destination], l.date) } });\n}\n// пустой выход обрубил бы ветку и кнопка осталась бы без ответа\nif (!out.length) out.push({ json: { leg: null, body: body(75, 452, legs[0].date) } });\nreturn out;"
+      }
+    },
+    {
+      "id": "b06ba9b3-790f-4904-bb9d-e81d5b910f17",
+      "name": "Tutu Recheck",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1740,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://offers-api.tutu.ru/avia/offers/v2",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain;charset=UTF-8",
+        "body": "={{ $json.body }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            },
+            {
+              "name": "Referer",
+              "value": "https://avia.tutu.ru/"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/plain, */*"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "batching": {
+            "batch": {
+              "batchSize": 2,
+              "batchInterval": 800
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f80e03e0-8f04-4a19-bf34-f0240b1c59e5",
+      "name": "Format Recheck",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1960,
+        480
+      ],
+      "parameters": {
+        "jsCode": "// Ответ на кнопку «🔄 Проверить цену»: сколько сейчас стоят ТЕ ЖЕ плечи на ТЕ ЖЕ даты.\n// На каждое плечо два источника: tutu — живой поиск (но с агентской наценкой),\n// Travelpayouts — кэш Aviasales (бывает протухшим). Берём самый дешёвый рейс на дату,\n// это не обязательно тот же рейс, что был в алерте. Ответы сводим с запросами по индексу.\nconst AIRLINES = {\n  SU: 'Аэрофлот', DP: 'Победа', S7: 'S7', U6: 'Уральские', WZ: 'Red Wings', '5N': 'Smartavia',\n  N4: 'Nordwind', FV: 'Россия', EK: 'Emirates', FZ: 'flydubai', EY: 'Etihad', QR: 'Qatar',\n  TK: 'Turkish', PC: 'Pegasus', HY: 'Uzbekistan', KC: 'Air Astana', DV: 'SCAT', FS: 'FlyArystan',\n  VJ: 'VietJet', VN: 'Vietnam Airlines', QH: 'Bamboo', VU: 'Vietravel', CZ: 'China Southern',\n  MU: 'China Eastern', CA: 'Air China', '3U': 'Sichuan', HU: 'Hainan', ZH: 'Shenzhen',\n  MF: 'Xiamen', TG: 'Thai Airways', FD: 'Thai AirAsia', XJ: 'Thai AirAsia X', AK: 'AirAsia',\n  D7: 'AirAsia X', MH: 'Malaysia Airlines', OD: 'Batik Air', SQ: 'Singapore', TR: 'Scoot',\n  '7C': 'Jeju Air', KE: 'Korean Air', OZ: 'Asiana', CX: 'Cathay Pacific', HX: 'Hong Kong Airlines',\n  AI: 'Air India', '6E': 'IndiGo', G9: 'Air Arabia', J2: 'AZAL', IQ: 'Qazaq Air', QB: 'Qanot Sharq',\n  C6: 'Centrum Air', JL: 'JAL', NH: 'ANA',\n};\nconst CITY = {\n  LED: 'Питер', HAN: 'Ханой', SGN: 'Хошимин', NQZ: 'Астана', ALA: 'Алматы',\n  NHA: 'Нячанг', TBB: 'Туихоа', UIH: 'Куинён', DLI: 'Далат', DAD: 'Дананг', HUI: 'Хюэ', VCL: 'Чулай',\n};\nconst name = c => CITY[c] || c;\n// винительный падеж — для фразы «через …», иначе получается «через Астана»\nconst VIA = { ...CITY, NQZ: 'Астану' };\n\nconst MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн',\n                'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];\nconst dm = iso => {\n  const p = String(iso).split('-');\n  return p.length === 3 ? `${Number(p[2])} ${MONTHS[Number(p[1]) - 1]}` : iso;\n};\nconst rub = n => String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ') + ' ₽';\n// текст уходит с parse_mode=HTML, а названия перевозчиков и ссылки приходят снаружи\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst stops = n => n === 0 ? ' · прямой' : n > 0 ? ` · пересадок ${n}` : '';\nconst hhmm = iso => iso ? ` · вылет ${String(iso).slice(11, 16)}` : '';\n\n// самый дешёвый билет Travelpayouts ровно на запрошенную дату\nconst parseTp = (r, date) => {\n  try {\n    if (!r || r.success === false) return null;\n    const rows = Array.isArray(r.data) ? r.data : [];\n    let best = null;\n    for (const t of rows) {\n      if (String(t.departure_at || '').slice(0, 10) !== date) continue;\n      const price = Number(t.price);\n      if (!Number.isFinite(price) || price <= 0) continue;\n      if (!best || price < best.price) {\n        best = { price, carrier: AIRLINES[t.airline] || t.airline || 'н/д',\n                 transfers: Number.isFinite(Number(t.transfers)) ? Number(t.transfers) : null,\n                 dep: t.departure_at || null, link: t.link || null };\n      }\n    }\n    return best;\n  } catch (e) { return null; }\n};\n\nconst parseTutu = raw => {\n  try {\n    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;\n    const d = Array.isArray(arr) ? arr[0] : arr;\n    if (!d || !d.offers) return null;\n    const common = d.dictionary.common;\n    const carriers = {};\n    for (const [k, v] of Object.entries(common.carriers || {})) carriers[k] = v.name || v.code || k;\n    const segs = common.segments || {}, routes = common.routes || {};\n    let best = null;\n    for (const o of Object.values((d.offers || {}).actual || {})) {\n      const prices = (o.offerVariants || [])\n        .map(v => v.price && v.price.value)\n        .filter(p => p && p.amount && p.fraction)\n        .map(p => p.amount / p.fraction);\n      if (!prices.length) continue;\n      const price = Math.min(...prices);\n      const legs = [];\n      for (const rid of (o.routeIds || [])) {\n        const r = routes[rid] || {};\n        for (const sid of (r.segmentIds || [rid])) {\n          const s = segs[sid];\n          if (!s) continue;\n          const car = (s.carriers || []).find(c => c.type === 'marketing') || (s.carriers || [])[0];\n          legs.push({ dep: s.departureDateTime || null,\n                      carrier: (car && carriers[car.id]) || s.voyageNumber || 'н/д' });\n        }\n      }\n      if (!best || price < best.price) {\n        best = { price, transfers: Math.max(0, legs.length - 1),\n                 carrier: legs.length ? legs[0].carrier : 'н/д',\n                 dep: legs.length ? legs[0].dep : null };\n      }\n    }\n    return best;\n  } catch (e) { return null; }\n};\n\nconst legs = $('Recheck Queries').all().map(i => i.json);\nif (!legs.length) return [];\nconst meta = legs[0];\n\nconst tpItems = $('TP Recheck').all();\nconst tutuAsked = $('Tutu Recheck Queries').all();\nconst tutuByLeg = {};\n$input.all().forEach((item, i) => {\n  const q = tutuAsked[i] ? tutuAsked[i].json : null;\n  if (!q || q.leg == null) return;\n  const raw = item.json && (item.json.data != null ? item.json.data : item.json);\n  tutuByLeg[q.leg] = { asked: true, best: parseTutu(raw) };\n});\n\n// даты — по Москве: после полуночи вчерашний вылет уже не купить\nconst today = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);\n\nconst first = legs[0], last = legs[legs.length - 1];\nlet title = `${name(first.origin)} → ${name(last.destination)}`;\nif (legs.length > 1) title += ` через ${VIA[first.destination] || first.destination}`;\n\nlet text = `🔄 Перепроверка: ${title}`;\nlet total = 0, complete = true, usedCache = false;\n\nlegs.forEach((l, i) => {\n  const num = legs.length > 1 ? `${i + 1}) ` : '';\n  text += `\\n\\n${num}${name(l.origin)} → ${name(l.destination)} · ${dm(l.date)}`;\n  if (l.date < today) { text += '\\n   дата уже прошла'; complete = false; return; }\n\n  const tutu = tutuByLeg[l.leg];\n  const tp = parseTp(tpItems[i] ? tpItems[i].json : null, l.date);\n\n  if (tutu && tutu.best) {\n    const t = tutu.best;\n    text += `\\n   🔎 tutu сейчас: ${rub(t.price)} · ${esc(t.carrier)}${hhmm(t.dep)}${stops(t.transfers)}`;\n  } else if (tutu) {\n    text += '\\n   🔎 tutu сейчас: на эту дату ничего не нашёл';\n  }\n  if (tp) {\n    text += `\\n   💾 кэш Aviasales: ${rub(tp.price)} · ${esc(tp.carrier)}${hhmm(tp.dep)}${stops(tp.transfers)}`;\n    if (tp.link) text += ` · <a href=\"${esc('https://www.aviasales.ru' + tp.link)}\">открыть</a>`;\n  } else {\n    text += '\\n   💾 кэш Aviasales: на эту дату пусто';\n  }\n\n  const prices = [tutu && tutu.best ? tutu.best.price : null, tp ? tp.price : null].filter(p => p != null);\n  if (!prices.length) { complete = false; return; }\n  const min = Math.min(...prices);\n  if (tp && tp.price === min && !(tutu && tutu.best && tutu.best.price === min)) usedCache = true;\n  total += min;\n});\n\ntext += '\\n\\n';\nif (complete) {\n  text += `${legs.length > 1 ? 'Итого сейчас' : 'Сейчас'} от ${rub(total)}`;\n  if (meta.alert_price) {\n    const diff = Math.round(total - meta.alert_price);\n    text += ` — в алерте было ${rub(meta.alert_price)}` +\n      (diff > 0 ? ` (▲ дороже на ${rub(diff)})` : diff < 0 ? ` (▼ дешевле на ${rub(-diff)})` : ' (без изменений)');\n  }\n  if (usedCache) text += '\\n⚠️ Минимум взят из кэша Aviasales — он мог устареть, открой ссылку и убедись.';\n} else {\n  text += 'Полную цену не собрать: по части плеч на эти даты сейчас нет предложений.';\n  if (meta.alert_price) text += ` В алерте было ${rub(meta.alert_price)}.`;\n}\nif (legs.length > 1) {\n  text += '\\n⚠️ Это самые дешёвые рейсы на эти даты, не обязательно те же, что в алерте — стыковку сверь по времени.';\n}\n\nreturn [{ json: {\n  chat_id: meta.chat_id, message_id: meta.message_id, cb: meta.cb,\n  text: text.length > 3900 ? text.slice(0, 3890) + '…' : text,\n} }];"
+      }
+    },
+    {
+      "id": "8a4fa3a5-2443-4b14-b045-dfa792d860af",
+      "name": "Telegram Recheck",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2180,
+        480
+      ],
+      "webhookId": "fwvn3-recheck-hook",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "🔄 Проверить цену",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.cb }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true,
+          "reply_to_message_id": "={{ $json.message_id }}"
+        }
+      }
+    },
+    {
+      "id": "8761af7b-6f61-4cf3-baab-e18429cfb7b5",
+      "name": "On Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        200,
+        640
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c69e94bd-4fb3-422c-9111-0ca68c785e5e",
+      "name": "Format Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        640
+      ],
+      "parameters": {
+        "jsCode": "// Уведомление о падении воркфлоу. Троттлинг на ноду — 30 мин:\n// без него лежащий внешний API заваливает чат десятками одинаковых сообщений.\nconst QUIET_MS = 30 * 60 * 1000;\nconst e = $json.execution || {};\nconst err = e.error || {};\nconst wf = $json.workflow || {};\nconst node = e.lastNodeExecuted || '?';\nconst s = $getWorkflowStaticData('global');\nif (!s.errAlerts) s.errAlerts = {};\nconst st = s.errAlerts[node] || { last: 0, suppressed: 0 };\nconst now = Date.now();\nif (now - st.last < QUIET_MS) { st.suppressed += 1; s.errAlerts[node] = st; return []; }\nconst repeats = st.suppressed;\ns.errAlerts[node] = { last: now, suppressed: 0 };\nconst text =\n  `⚠️ FlightWatch VN3 (Питер → Вьетнам) упал\\nВоркфлоу: ${wf.name || '?'}\\nНода: ${node}\\n` +\n  `Ошибка: ${err.message || 'без текста'}` +\n  (repeats ? `\\n(за последние 30 мин ещё ${repeats} таких, они скрыты)` : '') +\n  (e.url ? `\\n${e.url}` : '');\nreturn [{ json: { chat_id: '648226895', text } }];"
+      }
+    },
+    {
+      "id": "110543c2-3afd-4e5d-b40e-e0f1de960e60",
+      "name": "Telegram Error",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        640,
+        640
+      ],
+      "webhookId": "fwvn3-error-hook",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "fb28e926-3e07-49bd-90bf-404fe1307617",
+      "name": "Build Cal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1630,
+        460
+      ],
+      "parameters": {
+        "jsCode": "// Календарь месяца для /dates и кнопки «📅 Даты»: по сетке на регион (цены в тыс. ₽ до моря)\n// и подробности каждого дня. Всё кладётся в staticData.cal — дальше Format Dates и Nav только\n// читают снимок, без запросов к источникам. Считаем и на /prices: кнопка «📅 Даты» под обзором\n// должна открыться сразу. Вход пропускаем дальше как есть.\nconst THRESHOLD = 45000;   // 🔥 тот же порог, что в Prepare\nconst a = $('Aggregate Cmd').first().json;\n\nconst MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн',\n                'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];\nconst MONTHS_FULL = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь',\n                     'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];\nconst dm = iso => {\n  const p = String(iso).slice(0, 10).split('-');\n  return p.length === 3 ? `${Number(p[2])} ${MONTHS[Number(p[1]) - 1]}` : iso;\n};\nconst num = n => String(Math.round(n)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ');\nconst rub = n => num(n) + ' ₽';\nconst CITY = {\n  LED: 'Питер', HAN: 'Ханой', SGN: 'Хошимин', NQZ: 'Астана', ALA: 'Алматы',\n  NHA: 'Нячанг', TBB: 'Туихоа', UIH: 'Куинён', DLI: 'Далат', DAD: 'Дананг', HUI: 'Хюэ', VCL: 'Чулай',\n};\nconst city = c => CITY[c] || c;\nconst fire = p => p <= THRESHOLD ? ' 🔥' : '';\nconst hm = iso => String(iso || '').slice(11, 16);\nconst stops = l => l.transfers === 0 ? 'прямой'\n  : l.transfers > 0 ? `${l.transfers} пересадк${l.transfers === 1 ? 'а' : 'и'}` : '';\nconst cbLeg = l => `${l.from}-${l.to}-${String(l.date).slice(2).replace(/-/g, '')}`;\nconst rcOf = o => o ? `rc:${o.legs.map(cbLeg).join(':')}:${Math.round(o.price)}` : null;\nconst now = new Date(Date.now() + 3 * 3600000).toISOString();   // время — московское\nconst stamp = `${dm(now.slice(0, 10))} ${now.slice(11, 16)} мск`;\n\nconst groups = a.groups || {};\nconst byDate = a.byDate || {};\nconst store = $getWorkflowStaticData('global');\nconst live = store.live || {};\n\n// лучший вариант региона на дату\nconst bestOf = (date, g) => Object.values(byDate[date] || {})\n  .filter(o => o.group === g).sort((x, y) => x.price - y.price)[0] || null;\n\n// даты окна (окно — один месяц)\nconst [Y, M] = a.window.min.split('-').map(Number);\nconst days = [];\nfor (let d = new Date(a.window.min + 'T00:00:00Z'); d <= new Date(a.window.max + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)) {\n  days.push(d.toISOString().slice(0, 10));\n}\n\nconst regions = {};\nfor (const g of Object.keys(groups)) {\n  const prices = {};\n  for (const d of days) { const o = bestOf(d, g); if (o) prices[d] = o.price; }\n  const vals = Object.values(prices);\n  const title = `${groups[g].title}`;\n  if (!vals.length) {\n    regions[g] = { text: `<b>📅 ${title} · ${MONTHS_FULL[M - 1]}</b>\\n\\nTravelpayouts не отдал ни одной цены — попробуй через пару минут.`, days: [] };\n    continue;\n  }\n  const min = Math.min(...vals);\n  // сетка Пн–Вс; дно месяца (в пределах 500 ₽ от минимума) — в скобках\n  const cell = d => {\n    if (prices[d] == null) return '  · ';\n    const k = String(Math.round(prices[d] / 1000));\n    return prices[d] <= min + 500 ? `[${k}]`.padStart(4) : ` ${k} `.padStart(4);\n  };\n  const first = new Date(days[0] + 'T00:00:00Z');\n  const lead = (first.getUTCDay() + 6) % 7;   // 0 = понедельник\n  const rows = [['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(x => ` ${x} `).join('').trimEnd()];\n  let row = Array(lead).fill('    ');\n  for (const d of days) {\n    row.push(cell(d));\n    if (row.length === 7) { rows.push(row.join('').trimEnd()); row = []; }\n  }\n  if (row.length) rows.push(row.join('').trimEnd());\n  const inThr = vals.filter(p => p <= THRESHOLD).length;\n  const cheapest = Object.entries(prices).sort((x, y) => x[1] - y[1]).slice(0, 3)\n    .map(([d, p]) => ({ date: d, label: `${dm(d)} · ${(p / 1000).toFixed(1).replace('.', ',')}` }));\n  regions[g] = {\n    text: `<b>📅 ${title} · ${MONTHS_FULL[M - 1]}</b>  <i>тыс ₽ до моря, лучший город</i>\\n` +\n      `<pre>${rows.join('\\n')}</pre>\\n` +\n      `[ ] — дешевле всего: от ${rub(min)} (+500 ₽) · 🔥 в пороге ${num(THRESHOLD)}: ${inThr} из ${days.length} дн.\\n` +\n      `<i>кэш Aviasales на ${stamp} · тап по дню — подробности</i>`,\n    days: cheapest,\n  };\n}\n\n// подробности дня: лучшее по каждому региону + лучшее одним билетом + живой tutu на эту дату\nconst dayView = {};\nfor (const d of days) {\n  const lines = [];\n  let top = null;\n  const rcBy = {};\n  for (const g of Object.keys(groups)) {\n    const o = bestOf(d, g);\n    if (!o) continue;\n    if (!top || o.price < top.price) top = o;\n    rcBy[g] = rcOf(o);\n    const trip = o.total_h != null ? ` · ${Math.round(o.total_h)} ч` : '';\n    if (o.mode === 'self') {\n      const [x, y] = o.legs;\n      lines.push(`🏖 <b>${city(o.to)} ${rub(o.price)}</b>${fire(o.price)} · через ${o.hub_via}${trip}\\n` +\n        `   ${x.airline} ${hm(x.depart_at)}${stops(x) ? ` (${stops(x)})` : ''} + ${y.airline} ${dm(y.date)} ${hm(y.depart_at)}` +\n        ` · стыковка ${Math.round(o.layover_h)} ч${o.free_stay ? ' 🏠' : o.overnight ? ' 🛌' : ''}`);\n    } else {\n      const x = o.legs[0];\n      lines.push(`🏖 <b>${city(o.to)} ${rub(o.price)}</b>${fire(o.price)} · одним билетом${trip}\\n` +\n        `   ${x.airline} ${hm(x.depart_at)}${stops(x) ? ` · ${stops(x)}` : ''}`);\n    }\n  }\n  const th = (a.throughByDate || {})[d];\n  if (th && !lines.some(l => l.includes('одним билетом'))) {\n    lines.push(`🎫 одним билетом: ${rub(th.price)} · ${city(th.to)} · ${th.airline}` +\n      (th.total_h != null ? ` · ${Math.round(th.total_h)} ч` : ''));\n  }\n  const lv = ['LED-HAN', 'LED-SGN', 'LED-NHA', 'LED-DAD'].map(k => [k, live[`${k}:${d}`]])\n    .filter(([, v]) => v && Number.isFinite(Number(v.price)))\n    .map(([k, v]) => `${k.slice(4)} ${num(v.price)}${v.carrier ? ` (${v.carrier.split(' / ')[0]})` : ''}`);\n  if (lv.length) lines.push(`🔴 живой tutu: ${lv.join(' · ')}`);\n  dayView[d] = {\n    text: `<b>${dm(d)}, вылет из Питера</b>\\n` + (lines.length ? lines.join('\\n') : 'На эту дату вариантов нет.') +\n      `\\n<i>кэш Aviasales на ${stamp}</i>`,\n    rc: rcOf(top), rcBy,\n  };\n}\n\nstore.cal = { ts: Date.now(), month: `${Y}-${String(M).padStart(2, '0')}`, regions, days: dayView };\nreturn $input.all();"
+      }
+    },
+    {
+      "id": "6758593b-42b8-425f-ae1e-928cb63b4d81",
+      "name": "Is Day Reply",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2180,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-day-0",
+              "leftValue": "={{ $json.layout }}",
+              "rightValue": "2btn",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "6cf21706-d5e1-41e6-a284-daff18dfa5ab",
+      "name": "Telegram Day",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2400,
+        0
+      ],
+      "webhookId": "fwvn3-telegram-day",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $json.b1t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.b1c }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $json.b2t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $json.b2c }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      }
+    },
+    {
+      "id": "534e5ee8-36b4-4704-9a63-b8be8781bd94",
+      "name": "Is Nav",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        860,
+        640
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-nav-0",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "ex:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            },
+            {
+              "id": "cond-nav-1",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "cl:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            },
+            {
+              "id": "cond-nav-2",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "pv:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            },
+            {
+              "id": "cond-nav-3",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "rg:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            },
+            {
+              "id": "cond-nav-4",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "ct:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            },
+            {
+              "id": "cond-nav-5",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "cal:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            },
+            {
+              "id": "cond-nav-6",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "dy:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            },
+            {
+              "id": "cond-nav-7",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "dh:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            },
+            {
+              "id": "cond-nav-8",
+              "leftValue": "={{ ($json.callback_query || {}).data || '' }}",
+              "rightValue": "nop:",
+              "operator": {
+                "type": "string",
+                "operation": "startsWith"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "71129dd5-4f65-4583-8221-acb101da7a85",
+      "name": "Nav",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1080,
+        640
+      ],
+      "parameters": {
+        "jsCode": "// Навигация по кнопкам: правит ТО ЖЕ сообщение (editMessageText), новых не шлёт.\n// Данные — только из снимков в staticData, запросов к источникам нет:\n//   alerts — короткий/полный текст алертов (пишут Enrich и Live Check);\n//   view   — обзор, регионы и города последнего /prices (пишет Format Reply);\n//   cal    — календарь и дни (пишет Build Cal на /prices и /dates).\n// callback_data (лимит Telegram — 64 байта):\n//   ex:<id> / cl:<id>   раскрыть / свернуть алерт\n//   pv:                 обзор /prices          rg:<nha|dad>  регион      ct:<IATA>  город\n//   cal:<nha|dad>       календарь региона      dy:<g>:<ММДД> день        dh: / nop:  без правки\n// layout решает, какая нода правит сообщение: 2btn / ov / rg_nha / rg_dad / cal / none.\nconst cq = $('On Command').first().json.callback_query || {};\nconst msg = cq.message || {};\nconst chat_id = String((msg.chat || {}).id || (cq.from || {}).id || '');\nconst message_id = msg.message_id || null;\nconst data = String(cq.data || '');\nconst [kind, a1, a2] = data.split(':');\nconst store = $getWorkflowStaticData('global');\nconst view = store.view || null, cal = store.cal || null, alerts = store.alerts || {};\nconst base = { chat_id, message_id, query_id: cq.id || '', toast: '' };\nconst stale = 'Данные устарели — вызови команду ещё раз';\nconst out = o => [{ json: { ...base, ...o } }];\n\nconst calView = g => {\n  const r = cal && cal.regions && cal.regions[g];\n  if (!r) return null;\n  const other = g === 'nha' ? 'dad' : 'nha';\n  const btn = i => r.days[i] ? { t: r.days[i].label, c: `dy:${g}:${r.days[i].date.slice(5).replace('-', '')}` } : { t: '—', c: 'nop:' };\n  const [b1, b2, b3] = [btn(0), btn(1), btn(2)];\n  return { layout: 'cal', text: r.text,\n           d1t: b1.t, d1c: b1.c, d2t: b2.t, d2c: b2.c, d3t: b3.t, d3c: b3.c,\n           ot: other === 'dad' ? '🏖 Дананг-регион' : '🏖 Нячанг-регион', oc: `cal:${other}` };\n};\n\nif (kind === 'ex' || kind === 'cl') {\n  const al = alerts[a1];\n  if (!al) return out({ layout: 'none', toast: 'Подробности этого алерта уже удалены (храним последние 80)' });\n  return out(kind === 'ex'\n    ? { layout: '2btn', text: al.full, b1t: '⬆️ Свернуть', b1c: `cl:${a1}`, b2t: '🔄 Проверить цену', b2c: al.rc }\n    : { layout: '2btn', text: al.short, b1t: '📖 Подробнее', b1c: `ex:${a1}`, b2t: '🔄 Проверить цену', b2c: al.rc });\n}\nif (kind === 'pv') {\n  if (!view) return out({ layout: 'none', toast: 'Обзора ещё нет — отправь /prices' });\n  return out({ layout: 'ov', text: view.overview });\n}\nif (kind === 'rg') {\n  const t = view && view.regions && view.regions[a1];\n  if (!t) return out({ layout: 'none', toast: stale });\n  return out({ layout: a1 === 'dad' ? 'rg_dad' : 'rg_nha', text: t });\n}\nif (kind === 'ct') {\n  const c = view && view.cities && view.cities[a1];\n  const g = { DAD: 'dad', HUI: 'dad', VCL: 'dad' }[a1] || 'nha';\n  if (!c) return out({ layout: 'none', toast: 'По этому городу сейчас вариантов нет' });\n  return out({ layout: '2btn', text: c.text,\n    b1t: g === 'dad' ? '⬅️ Дананг-регион' : '⬅️ Нячанг-регион', b1c: `rg:${g}`,\n    b2t: c.rc ? '🔄 Проверить цену' : '⬅️ Обзор', b2c: c.rc || 'pv:' });\n}\nif (kind === 'cal') {\n  const v = calView(a1 === 'dad' ? 'dad' : 'nha');\n  return v ? out(v) : out({ layout: 'none', toast: 'Календаря ещё нет — отправь /dates' });\n}\nif (kind === 'dy') {\n  const g = a1 === 'dad' ? 'dad' : 'nha';\n  const date = cal && a2 ? `${cal.month.slice(0, 4)}-${a2.slice(0, 2)}-${a2.slice(2, 4)}` : null;\n  const v = date && cal.days && cal.days[date];\n  if (!v) return out({ layout: 'none', toast: stale });\n  // «Проверить» — вариант того региона, из календаря которого пришли\n  const rc = (v.rcBy && v.rcBy[g]) || v.rc;\n  return out({ layout: '2btn', text: v.text, b1t: '📅 Календарь', b1c: `cal:${g}`,\n    b2t: rc ? '🔄 Проверить цену' : '⬅️ Обзор', b2c: rc || 'pv:' });\n}\nif (kind === 'dh') return out({ layout: 'none', toast: 'Напиши /dates и число, например /dates 17' });\nreturn out({ layout: 'none' });"
+      }
+    },
+    {
+      "id": "3259d753-ebbe-4875-aad0-4f40e022fdc7",
+      "name": "Answer Nav",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1300,
+        640
+      ],
+      "parameters": {
+        "resource": "callback",
+        "operation": "answerQuery",
+        "queryId": "={{ $json.query_id }}",
+        "additionalFields": {
+          "text": "={{ $json.toast }}"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "c852149c-c350-4afd-9619-221c81bdc4bd",
+      "name": "Is 2btn",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1520,
+        640
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-2btn-0",
+              "leftValue": "={{ $('Nav').first().json.layout }}",
+              "rightValue": "2btn",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "86c1c775-4139-44eb-94dc-94c2e21b8eca",
+      "name": "Edit 2btn",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1520,
+        820
+      ],
+      "webhookId": "fwvn3-edit-2btn",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "operation": "editMessageText",
+        "messageType": "message",
+        "chatId": "={{ $('Nav').first().json.chat_id }}",
+        "messageId": "={{ $('Nav').first().json.message_id }}",
+        "text": "={{ $('Nav').first().json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $('Nav').first().json.b1t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $('Nav').first().json.b1c }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $('Nav').first().json.b2t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $('Nav').first().json.b2c }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "708e99c3-9dab-4dec-8d86-deba48198d2e",
+      "name": "Is ov",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1740,
+        640
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-ov-0",
+              "leftValue": "={{ $('Nav').first().json.layout }}",
+              "rightValue": "ov",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "76f69207-43b1-4193-a2e3-c87153b24b20",
+      "name": "Edit Overview",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1740,
+        820
+      ],
+      "webhookId": "fwvn3-edit-overview",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "operation": "editMessageText",
+        "messageType": "message",
+        "chatId": "={{ $('Nav').first().json.chat_id }}",
+        "messageId": "={{ $('Nav').first().json.message_id }}",
+        "text": "={{ $('Nav').first().json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "🏖 Нячанг",
+                    "additionalFields": {
+                      "callback_data": "rg:nha"
+                    }
+                  },
+                  {
+                    "text": "🏖 Дананг",
+                    "additionalFields": {
+                      "callback_data": "rg:dad"
+                    }
+                  },
+                  {
+                    "text": "📅 Даты",
+                    "additionalFields": {
+                      "callback_data": "cal:nha"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "14a7262d-57b9-4965-b657-2fc6e47d0bda",
+      "name": "Is rg_nha",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1960,
+        640
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-rg_nha-0",
+              "leftValue": "={{ $('Nav').first().json.layout }}",
+              "rightValue": "rg_nha",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "dae896cd-de13-462b-b5c3-157a02e4107d",
+      "name": "Edit Region NHA",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1960,
+        820
+      ],
+      "webhookId": "fwvn3-edit-region-nha",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "operation": "editMessageText",
+        "messageType": "message",
+        "chatId": "={{ $('Nav').first().json.chat_id }}",
+        "messageId": "={{ $('Nav').first().json.message_id }}",
+        "text": "={{ $('Nav').first().json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Нячанг",
+                    "additionalFields": {
+                      "callback_data": "ct:NHA"
+                    }
+                  },
+                  {
+                    "text": "Далат",
+                    "additionalFields": {
+                      "callback_data": "ct:DLI"
+                    }
+                  },
+                  {
+                    "text": "Куинён",
+                    "additionalFields": {
+                      "callback_data": "ct:UIH"
+                    }
+                  },
+                  {
+                    "text": "Туихоа",
+                    "additionalFields": {
+                      "callback_data": "ct:TBB"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "⬅️ Обзор",
+                    "additionalFields": {
+                      "callback_data": "pv:"
+                    }
+                  },
+                  {
+                    "text": "📅 Даты",
+                    "additionalFields": {
+                      "callback_data": "cal:nha"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "1602f7a3-064e-4b04-8309-6077bc1436a9",
+      "name": "Is rg_dad",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2180,
+        640
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-rg_dad-0",
+              "leftValue": "={{ $('Nav').first().json.layout }}",
+              "rightValue": "rg_dad",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e9b8ccf6-7acc-4574-9732-518d546fb3f9",
+      "name": "Edit Region DAD",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2180,
+        820
+      ],
+      "webhookId": "fwvn3-edit-region-dad",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "operation": "editMessageText",
+        "messageType": "message",
+        "chatId": "={{ $('Nav').first().json.chat_id }}",
+        "messageId": "={{ $('Nav').first().json.message_id }}",
+        "text": "={{ $('Nav').first().json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "Дананг",
+                    "additionalFields": {
+                      "callback_data": "ct:DAD"
+                    }
+                  },
+                  {
+                    "text": "Хюэ",
+                    "additionalFields": {
+                      "callback_data": "ct:HUI"
+                    }
+                  },
+                  {
+                    "text": "Чулай",
+                    "additionalFields": {
+                      "callback_data": "ct:VCL"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "⬅️ Обзор",
+                    "additionalFields": {
+                      "callback_data": "pv:"
+                    }
+                  },
+                  {
+                    "text": "📅 Даты",
+                    "additionalFields": {
+                      "callback_data": "cal:dad"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b7ffd997-d192-47cd-8277-a2ff42998943",
+      "name": "Is cal",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        640
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-cal-0",
+              "leftValue": "={{ $('Nav').first().json.layout }}",
+              "rightValue": "cal",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ca342244-0b13-4436-8fc4-26cca5d7a7b1",
+      "name": "Edit Calendar",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2400,
+        820
+      ],
+      "webhookId": "fwvn3-edit-calendar",
+      "credentials": {
+        "telegramApi": {
+          "id": "xI8aQzM6Sgc5I2Tw",
+          "name": "Telegram FlightWatch"
+        }
+      },
+      "parameters": {
+        "operation": "editMessageText",
+        "messageType": "message",
+        "chatId": "={{ $('Nav').first().json.chat_id }}",
+        "messageId": "={{ $('Nav').first().json.message_id }}",
+        "text": "={{ $('Nav').first().json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $('Nav').first().json.d1t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $('Nav').first().json.d1c }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $('Nav').first().json.d2t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $('Nav').first().json.d2c }}"
+                    }
+                  },
+                  {
+                    "text": "={{ $('Nav').first().json.d3t }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $('Nav').first().json.d3c }}"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ $('Nav').first().json.ot }}",
+                    "additionalFields": {
+                      "callback_data": "={{ $('Nav').first().json.oc }}"
+                    }
+                  },
+                  {
+                    "text": "📆 Другой день",
+                    "additionalFields": {
+                      "callback_data": "dh:"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "disable_web_page_preview": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "TP Queries": {
+      "main": [
+        [
+          {
+            "node": "Travelpayouts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Travelpayouts": {
+      "main": [
+        [
+          {
+            "node": "TP History Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TP History Queries": {
+      "main": [
+        [
+          {
+            "node": "TP History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TP History": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Tutu Verify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AirHint": {
+      "main": [
+        [
+          {
+            "node": "Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich": {
+      "main": [
+        [
+          {
+            "node": "Telegram Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tutu Verify": {
+      "main": [
+        [
+          {
+            "node": "Enrich Tutu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Tutu": {
+      "main": [
+        [
+          {
+            "node": "AirHint",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live Queries": {
+      "main": [
+        [
+          {
+            "node": "Tutu Live",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tutu Live": {
+      "main": [
+        [
+          {
+            "node": "Live Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live Check": {
+      "main": [
+        [
+          {
+            "node": "Telegram Live",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Command": {
+      "main": [
+        [
+          {
+            "node": "Is /prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is /prices": {
+      "main": [
+        [
+          {
+            "node": "TP Queries Cmd",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Recheck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TP Queries Cmd": {
+      "main": [
+        [
+          {
+            "node": "Travelpayouts Cmd",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Travelpayouts Cmd": {
+      "main": [
+        [
+          {
+            "node": "TP History Queries Cmd",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TP History Queries Cmd": {
+      "main": [
+        [
+          {
+            "node": "TP History Cmd",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TP History Cmd": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Cmd",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Cmd": {
+      "main": [
+        [
+          {
+            "node": "Build Cal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is /dates": {
+      "main": [
+        [
+          {
+            "node": "Format Dates",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tutu Queries Cmd",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Dates": {
+      "main": [
+        [
+          {
+            "node": "Is Day Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tutu Queries Cmd": {
+      "main": [
+        [
+          {
+            "node": "Tutu Cmd",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tutu Cmd": {
+      "main": [
+        [
+          {
+            "node": "AirHint Queries Cmd",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AirHint Queries Cmd": {
+      "main": [
+        [
+          {
+            "node": "AirHint Cmd",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AirHint Cmd": {
+      "main": [
+        [
+          {
+            "node": "Format Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Reply": {
+      "main": [
+        [
+          {
+            "node": "Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Recheck": {
+      "main": [
+        [
+          {
+            "node": "Answer Callback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Nav",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Callback": {
+      "main": [
+        [
+          {
+            "node": "Recheck Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recheck Queries": {
+      "main": [
+        [
+          {
+            "node": "TP Recheck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TP Recheck": {
+      "main": [
+        [
+          {
+            "node": "Tutu Recheck Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tutu Recheck Queries": {
+      "main": [
+        [
+          {
+            "node": "Tutu Recheck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tutu Recheck": {
+      "main": [
+        [
+          {
+            "node": "Format Recheck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Recheck": {
+      "main": [
+        [
+          {
+            "node": "Telegram Recheck",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Error": {
+      "main": [
+        [
+          {
+            "node": "Format Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error": {
+      "main": [
+        [
+          {
+            "node": "Telegram Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 10 min": {
+      "main": [
+        [
+          {
+            "node": "TP Queries",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Live Queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Cal": {
+      "main": [
+        [
+          {
+            "node": "Is /dates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Day Reply": {
+      "main": [
+        [
+          {
+            "node": "Telegram Day",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Dates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer Nav": {
+      "main": [
+        [
+          {
+            "node": "Is 2btn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is 2btn": {
+      "main": [
+        [
+          {
+            "node": "Edit 2btn",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is ov",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is ov": {
+      "main": [
+        [
+          {
+            "node": "Edit Overview",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is rg_nha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is rg_nha": {
+      "main": [
+        [
+          {
+            "node": "Edit Region NHA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is rg_dad",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is rg_dad": {
+      "main": [
+        [
+          {
+            "node": "Edit Region DAD",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is cal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is cal": {
+      "main": [
+        [
+          {
+            "node": "Edit Calendar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Nav": {
+      "main": [
+        [
+          {
+            "node": "Nav",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nav": {
+      "main": [
+        [
+          {
+            "node": "Answer Nav",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "staticData": null,
+  "meta": {},
+  "pinData": {},
+  "versionId": "fwvn3-0004",
+  "id": "FlightWatchVN3",
+  "tags": []
+}

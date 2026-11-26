@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Траты Kaspi</title>
-<!-- kaspi-pay Mini App (вариант C). API: /api/kaspi/summary | budget-set | expense-update | cash-add | cash-delete. Проект — kaspi-pay/WORKLOG.md -->
+<!-- kaspi-pay Mini App (вариант C). API: /api/kaspi/summary | budget-set | expense-update | cash-add | cash-delete;
+     недельный бюджет — /api/kaspi/budget/<action> (backend/fitness/budget.py). Проект — kaspi-pay/WORKLOG.md -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
@@ -128,10 +129,37 @@
   .seg button[aria-pressed="true"] { background: var(--bg); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
   .field input[type="text"] { font-size: 15px; }
   .btn.danger { background: none; color: var(--bad); height: 40px; }
+  /* разделы: Траты / Неделя / Сверка / Платежи */
+  .sections { grid-template-columns: repeat(4, 1fr); }
+  .btn.ghost { background: var(--soft); color: var(--text); height: 44px; }
+  .btn.small { height: 36px; width: auto; padding: 0 14px; font-size: 13.5px; border-radius: 10px; flex: none; }
+  .btn.done { background: none; color: var(--good); }
+  .banner { border-radius: 14px; padding: 12px 14px; background: color-mix(in srgb, var(--warn) 16%, var(--bg)); color: var(--text); font-weight: 600; }
+  .rows { display: flex; flex-direction: column; gap: 10px; }
+  .rw { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .rw .m { flex: 1; min-width: 0; }
+  .rw .m b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rw small { display: block; color: var(--hint); font-size: 12.5px; }
+  .rw .r { text-align: right; white-space: nowrap; font-weight: 600; }
+  .sum { display: flex; justify-content: space-between; border-top: 1px solid var(--sep); padding-top: 10px; font-weight: 700; }
+  .xdel { border: 0; background: none; color: var(--hint); font-size: 18px; width: 32px; height: 32px; cursor: pointer; flex: none; }
+  .st-ok { color: var(--good); } .st-bad { color: var(--bad); } .st-inc { color: var(--warn); }
+  .acc { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
+  .acc + .acc { border-top: 1px solid var(--sep); }
+  .acc .grid2 input { padding: 10px; font-size: 16px; font-weight: 600; }
+  .field select, .field textarea { border: 1px solid var(--sep); border-radius: 12px; padding: 12px; font-size: 15px; background: var(--bg); color: var(--text); width: 100%; }
+  .seg3 { grid-template-columns: repeat(3, 1fr); }
 </style>
 </head>
 <body>
 <main>
+  <div class="tabs sections" role="tablist" id="sections">
+    <button role="tab" data-s="spend">Траты</button>
+    <button role="tab" data-s="week">Неделя</button>
+    <button role="tab" data-s="recon">Сверка</button>
+    <button role="tab" data-s="rec">Платежи</button>
+  </div>
+  <div id="secSpend" style="display:contents">
   <div class="chips" id="cards" role="group" aria-label="Карта"></div>
 
   <section class="card" id="budget"></section>
@@ -151,7 +179,71 @@
   <section class="card" id="top"></section>
   <div id="list"></div>
   <div class="fresh" id="fresh"></div>
+  </div>
+  <div id="secWeek" style="display:none"></div>
+  <div id="secRecon" style="display:none"></div>
+  <div id="secRec" style="display:none"></div>
 </main>
+
+<!-- шторка: зарплата / доход -->
+<div class="scrim" id="incomeSheet">
+  <form class="sheet" id="incomeForm" novalidate>
+    <div class="grab"></div>
+    <div class="row-between"><h2>Зарплата</h2><button type="button" class="x" data-close aria-label="Закрыть">×</button></div>
+    <label class="field">Сумма<input class="money" type="text" name="amount" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+    <div class="grid2">
+      <label class="field">Валюта<select name="currency"><option>RUB</option><option>KZT</option><option>VND</option></select></label>
+      <label class="field">Дата<input type="date" name="date" required></label>
+    </div>
+    <label class="field">Куда пришла<select name="account"></select></label>
+    <div class="hint" id="incomeHint">Зарплата приходит на банк зарплаты. Перевод на Kaspi — отдельно, в «Сверке».</div>
+    <button class="btn" type="submit">Записать</button>
+  </form>
+</div>
+
+<!-- шторка: перевод между своими счетами -->
+<div class="scrim" id="trSheet">
+  <form class="sheet" id="trForm" novalidate>
+    <div class="grab"></div>
+    <div class="row-between"><h2>Перевод между счетами</h2><button type="button" class="x" data-close aria-label="Закрыть">×</button></div>
+    <div class="grid2">
+      <label class="field">Откуда<select name="from"></select></label>
+      <label class="field">Куда<select name="to"></select></label>
+    </div>
+    <div class="grid2">
+      <label class="field"><span id="trSentL">Отправлено</span><input type="text" name="sent" inputmode="decimal" autocomplete="off"></label>
+      <label class="field"><span id="trRecvL">Пришло</span><input type="text" name="received" inputmode="decimal" autocomplete="off"></label>
+    </div>
+    <label class="field">Дата<input type="date" name="date" required></label>
+    <div class="hint" id="trHint">Это не трата и не доход. Разница «отправлено − пришло» — комиссия и курс.</div>
+    <button class="btn" type="submit">Записать перевод</button>
+  </form>
+</div>
+
+<!-- шторка: регулярный платёж -->
+<div class="scrim" id="recSheet">
+  <form class="sheet" id="recForm" novalidate>
+    <div class="grab"></div>
+    <div class="row-between"><h2 id="recTitle">Платёж</h2><button type="button" class="x" data-close aria-label="Закрыть">×</button></div>
+    <label class="field">Название<input type="text" name="name" maxlength="80" placeholder="Например: Кредит"></label>
+    <div class="grid2">
+      <label class="field">Сумма<input type="text" name="amount" inputmode="decimal" autocomplete="off"></label>
+      <label class="field">Валюта<select name="currency"><option>RUB</option><option>KZT</option><option>VND</option></select></label>
+    </div>
+    <div class="seg seg3" id="recPeriod" role="group" aria-label="Как часто">
+      <button type="button" data-period="weekly">Каждую неделю</button>
+      <button type="button" data-period="biweekly">Раз в 2 недели</button>
+      <button type="button" data-period="monthly">Раз в месяц</button>
+    </div>
+    <label class="field" id="recDueRow">Число месяца<input type="number" name="due_day" min="1" max="31" inputmode="numeric"></label>
+    <label class="field" id="recNextRow">Ближайшая дата<input type="date" name="next_date"></label>
+    <label class="field">Заметка<input type="text" name="note" maxlength="200"></label>
+    <label class="toggle" id="recActiveRow"><span>Активен<small>Выключенный не копится и не показывается в неделе</small></span><input type="checkbox" name="active"></label>
+    <div class="hint" id="recHint"></div>
+    <button class="btn" type="submit">Сохранить</button>
+    <button class="btn danger" type="button" id="recDel" hidden>Удалить</button>
+  </form>
+</div>
 
 <!-- шторка: лимит -->
 <div class="scrim" id="limitSheet">
@@ -405,8 +497,8 @@ function renderBudget(b) {
       el('span', {}, N <= 10 ? WD[pd(d.date).getDay()] : pd(d.date).getDate()))));
   const pct = Math.min(100, Math.max(0, a.spent_rub / L * 100));
   box.replaceChildren(
-    el('div', { class: 'row-between' }, el('span', { class: 'hint' }, `Лимит · ${range}`),
-      el('button', { class: 'link', onclick: () => openLimit({ start: a.start, end: a.end, limit_rub: L }) }, 'Изменить')),
+    el('div', { class: 'row-between' }, el('span', { class: 'hint' }, `Лимит · ${range}` + (a.source === 'auto' ? ' · из зарплаты' : '')),
+      el('button', { class: 'link', onclick: () => openLimit({ start: a.start, end: a.end, limit_rub: L }) }, a.source === 'auto' ? 'Задать вручную' : 'Изменить')),
     el('div', { class: 'row-between', style: 'align-items:flex-end' },
       el('div', {},
         el('div', { class: 'big', style: exhausted || canToday < 0 ? 'color:var(--bad)' : '' },
@@ -593,6 +685,7 @@ $('limitForm').addEventListener('submit', async (e) => {
 $('periodForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = e.target;
+  if (f.dataset.target === 'recon') return;            // интервал сверки — обработчик ниже
   if (f.to.value < f.from.value) return;
   Object.assign(state, { period: 'custom', from: f.from.value, to: f.to.value, only_excluded: false });
   beforeDrill = null; close('periodSheet'); reload();
@@ -713,7 +806,408 @@ $('cashForm').addEventListener('submit', async (e) => {
   btn.disabled = false; btn.textContent = 'Добавить';
 });
 
-reload();
+// ================= недельный бюджет: Неделя / Сверка / Платежи (budget.py) =================
+const bapi = (action, body) => api('budget/' + action, body || {});
+const SYM = { RUB: '₽', KZT: '₸', VND: '₫' };
+const money = (v, c) => `${Number(v) < 0 ? '−' : ''}${n(v)} ${SYM[c] || c || '₽'}`;
+const PERIOD_RU = { weekly: 'каждую неделю', biweekly: 'раз в 2 недели', monthly: 'раз в месяц' };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const haptic = () => tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
+const card = (...kids) => el('section', { class: 'card' }, ...kids);
+const weekRange = (ws, we) => `${wdShort(ws)} — ${wdShort(we)} ${MON[pd(we).getMonth()]}`;
+const errBox = (box, e) => box.replaceChildren(card(el('div', { class: 'error' }, e.message)));
+const bstate = { section: 'spend', week: null, recon: { mode: 'week', from: null, to: null }, settings: null, recs: null };
+try { bstate.section = localStorage.getItem('kaspi.section') || 'spend'; } catch (e) {}
+const SECTIONS = { spend: 'secSpend', week: 'secWeek', recon: 'secRecon', rec: 'secRec' };
+
+async function needSettings() {
+  if (!bstate.settings) bstate.settings = await bapi('settings_get');
+  return bstate.settings;
+}
+function accOptions(sel, value) {
+  sel.replaceChildren(...bstate.settings.accounts.map((a) => el('option', { value: a.code, selected: a.code === value }, `${a.label} · ${a.currency}`)));
+}
+const accById = (code) => bstate.settings.accounts.find((a) => a.code === code) || {};
+
+function showSection(s) {
+  bstate.section = s;
+  try { localStorage.setItem('kaspi.section', s); } catch (e) {}
+  for (const [k, id] of Object.entries(SECTIONS)) $(id).style.display = k === s ? 'contents' : 'none';
+  document.querySelectorAll('#sections button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.s === s)));
+  if (s === 'spend') reload(); else if (s === 'week') loadWeek(); else if (s === 'recon') loadRecon(); else loadRecs();
+}
+document.querySelectorAll('#sections button').forEach((b) => b.addEventListener('click', () => showSection(b.dataset.s)));
+
+// ---------- Неделя ----------
+async function loadWeek() {
+  const box = $('secWeek');
+  try {
+    await needSettings();
+    const w = await bapi('week_summary', bstate.week ? { week_start: bstate.week } : {});
+    bstate.week = w.week_start; renderWeek(w);
+  } catch (e) { errBox(box, e); }
+}
+function weekNav(ws, we, onMove, extra) {
+  return el('div', { class: 'daynav' },
+    el('button', { 'aria-label': 'Предыдущая неделя', onclick: () => onMove(-7) }, '‹'),
+    el('b', {}, weekRange(ws, we)),
+    el('button', { 'aria-label': 'Следующая неделя', onclick: () => onMove(7) }, '›'),
+    extra || null);
+}
+const moveWeek = (k) => { bstate.week = iso(addDays(pd(bstate.week), k)); loadWeek(); };
+async function act(btn, fn, after) {
+  btn.disabled = true;
+  try { await fn(); haptic(); await after(); } catch (e) { btn.disabled = false; alert(e.message); }
+}
+
+function renderWeek(w) {
+  const box = $('secWeek');
+  const kids = [weekNav(w.week_start, w.week_end, moveWeek,
+    w.is_current ? null : el('button', { class: 'back', onclick: () => { bstate.week = null; loadWeek(); } }, 'Сейчас'))];
+  if (w.fifth_friday) kids.push(el('div', { class: 'banner' }, '🏦 ' + w.fifth_friday_note));
+
+  // лимит на жизнь
+  const L = w.limit_rub, left = w.limit_left_rub;
+  kids.push(card(
+    el('div', { class: 'row-between' }, el('span', { class: 'hint' }, 'Лимит на жизнь'),
+      el('span', { class: 'hint' }, w.limit_source === 'manual' ? 'задан вручную' : w.limit_source === 'auto' ? 'из зарплаты' : 'по плану зарплаты')),
+    el('div', { class: 'row-between', style: 'align-items:flex-end' },
+      el('div', {}, el('div', { class: 'big', style: left < 0 ? 'color:var(--bad)' : '' }, money(left)),
+        el('div', { class: 'hint' }, left < 0 ? `перерасход · лимит ${money(L)}` : `осталось из ${money(L)}`)),
+      el('div', { style: 'text-align:right' }, el('div', { class: 'hint' }, 'потрачено'),
+        el('div', { style: 'font-size:20px;font-weight:700' }, money(w.spent_rub)))),
+    el('div', { class: 'progress' }, el('i', { style: `width:${L > 0 ? Math.min(100, Math.max(0, w.spent_rub / L * 100)) : (w.spent_rub > 0 ? 100 : 0)}%;${left < 0 ? 'background:var(--bad)' : ''}` })),
+    el('div', { class: 'rows' },
+      el('div', { class: 'rw' }, el('span', {}, 'Зарплата' + (w.income_planned ? ' (план)' : '')), el('b', {}, money(w.income_rub))),
+      el('div', { class: 'rw' }, el('span', {}, '− в копилки платежей'), el('b', {}, money(w.reserve_rub))),
+      el('div', { class: 'rw' }, el('span', {}, w.fifth_friday ? '− в подушку (пятая пятница)' : '− накопления'), el('b', {}, money(w.savings_rub))),
+      el('div', { class: 'sum' }, el('span', {}, '= на жизнь'), el('span', {}, money(w.life_limit_rub)))),
+    w.manual_limit_rub != null ? el('div', { class: 'hint' }, `Вручную задан лимит ${money(w.manual_limit_rub)} — он важнее расчёта.`) : null,
+    w.spent_excluded_rub ? el('div', { class: 'hint' }, `Ещё вне лимита: ${money(w.spent_excluded_rub)}`) : null));
+
+  // зарплата
+  kids.push(card(
+    el('div', { class: 'row-between' }, el('b', {}, 'Зарплата недели'),
+      el('button', { class: 'link', onclick: () => openIncome(w) }, '＋ Записать')),
+    w.income.length ? el('div', { class: 'rows' }, ...w.income.map((i) => el('div', { class: 'rw' },
+      el('span', { class: 'm' }, el('b', {}, money(i.amount, i.currency)), el('small', {}, `${dayTitle(i.date, iso(new Date()))} · ${accById(i.account).label || i.account}`)),
+      i.currency !== 'RUB' && i.rub != null ? el('span', { class: 'hint' }, money(i.rub)) : null,
+      el('button', { class: 'xdel', 'aria-label': 'Удалить', onclick: (e) => confirmDel(e.target, () => bapi('income_delete', { id: i.id }), loadWeek) }, '×'))))
+      : el('div', { class: 'hint' }, w.income_planned && w.income_rub ? `Ещё не записана — считаем по плану ${money(w.income_rub)}.` : 'Ещё не записана.')));
+
+  // платежи недели
+  const due = w.payments_due, paid = w.payments_paid;
+  kids.push(card(
+    el('b', {}, 'Платежи на этой неделе'),
+    !due.length && !paid.length ? el('div', { class: 'hint' }, 'На этой неделе платежей нет.') : null,
+    ...due.map((p) => el('div', { class: 'rw' },
+      el('span', { class: 'm' }, el('b', {}, p.name),
+        el('small', { class: p.overdue ? 'st-bad' : '' }, (p.overdue ? 'просрочен · ' : '') + `до ${short(p.due)}` +
+          (p.accumulated != null ? ` · в копилке ${money(p.accumulated, p.currency)}` : ''))),
+      el('span', { class: 'r' }, money(p.amount, p.currency)),
+      w.week_start <= iso(new Date()) ? el('button', { class: 'btn small', onclick: (e) => act(e.target,
+        () => bapi('payment_done', { recurring_id: p.recurring_id, key: `app|pay|${p.recurring_id}|${p.due}` }), loadWeek) }, 'Оплачено') : null)),
+    ...paid.map((p) => el('div', { class: 'rw' },
+      el('span', { class: 'm' }, el('b', {}, p.name), el('small', { class: 'st-ok' }, `оплачено ${short(p.paid_date)}`)),
+      el('span', { class: 'r st-ok' }, '✓ ' + money(p.amount, p.currency))))));
+
+  // отложить из зарплаты
+  const res = w.reserve.filter((x) => x.week_amount > 0 || x.committed != null);
+  kids.push(card(
+    el('div', { class: 'row-between' }, el('b', {}, 'Отложить из зарплаты'),
+      el('span', { class: 'hint' }, w.reserve_committed ? 'отложено ✓' : 'план')),
+    res.length ? el('div', { class: 'rows' }, ...res.map((x) => el('div', { class: 'rw' },
+      el('span', { class: 'm' }, el('b', {}, x.name), el('small', {}, `к ${short(x.due)} · ${money(x.amount, x.currency)}`)),
+      el('span', { class: 'r' + (x.committed != null ? ' st-ok' : '') }, (x.committed != null ? '✓ ' : '') + money(x.week_amount, x.currency)))),
+      el('div', { class: 'sum' }, el('span', {}, 'Итого в копилки'), el('span', {}, money(w.reserve_rub))),
+      w.savings_rub ? el('div', { class: 'rw' }, el('span', {}, w.fifth_friday ? 'В подушку' : 'Накопления'),
+        el('b', { class: w.savings_committed_rub != null ? 'st-ok' : '' }, (w.savings_committed_rub != null ? '✓ ' : '') + money(w.savings_committed_rub ?? w.savings_rub))) : null)
+      : el('div', { class: 'hint' }, 'В копилки на этой неделе ничего не нужно.'),
+    !w.reserve_committed || (w.savings_rub && w.savings_committed_rub == null)
+      ? el('button', { class: 'btn', onclick: (e) => act(e.target, () => bapi('reserve_commit', { week_start: w.week_start }), loadWeek) }, 'Отложено')
+      : el('button', { class: 'btn ghost', onclick: (e) => confirmDel(e.target, () => bapi('reserve_undo', { week_start: w.week_start }), loadWeek, 'Отменить «Отложено»') }, 'Отменить «Отложено»')));
+
+  // копилки
+  const recs = w.reserve;
+  if (recs.length) kids.push(card(el('b', {}, 'Копилки платежей'),
+    ...recs.map((x) => el('div', { class: 'top-row' },
+      el('span', { class: 'line' }, el('span', {}, `${x.name} · до ${short(x.due)}`), el('b', {}, `${money(x.accumulated_now, x.currency)} из ${n(x.amount)}`)),
+      el('span', { class: 'track' }, el('i', { style: `width:${Math.max(2, x.progress * 100)}%;background:${x.progress >= 1 ? 'var(--good)' : 'var(--accent)'}` }))))));
+
+  // подушка
+  const c = w.cushion;
+  kids.push(card(
+    el('div', { class: 'row-between' }, el('b', {}, 'Подушка'), el('span', { class: 'hint' }, c.target_rub ? `цель ${money(c.target_rub)}` : 'цель не задана')),
+    el('div', { class: 'big', style: 'font-size:26px' }, money(c.saved_rub)),
+    c.target_rub ? el('div', { class: 'progress' }, el('i', { style: `width:${Math.min(100, c.progress * 100)}%;background:var(--good)` })) : null,
+    el('div', { class: 'hint' }, c.target_rub ? `${Math.round(c.progress * 100)}% · цель — одна недельная зарплата` : 'Укажи недельную зарплату в «Платежах» → Настройки.')));
+  box.replaceChildren(...kids);
+}
+
+function confirmDel(btn, fn, after, label) {
+  if (btn.dataset.confirm !== '1') { btn.dataset.confirm = '1'; btn.dataset.label = btn.textContent; btn.textContent = label ? 'Точно? Ещё раз' : '?'; return; }
+  act(btn, fn, after);
+}
+
+function openIncome(w) {
+  const f = $('incomeForm');
+  f.reset(); accOptions(f.account, 'salary_bank');
+  f.currency.value = 'RUB';
+  const today = iso(new Date());
+  f.date.value = today >= w.week_start && today <= w.week_end ? today : w.week_start;
+  $('incomeHint').textContent = 'Зарплата приходит на банк зарплаты. Перевод на Kaspi — отдельно, в «Сверке».';
+  open('incomeSheet'); setTimeout(() => f.amount.focus(), 150);
+}
+$('incomeForm').account.addEventListener('change', (e) => { $('incomeForm').currency.value = accById(e.target.value).currency || 'RUB'; });
+$('incomeForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('.btn'), amount = parseAmount(f.amount.value);
+  if (!(amount > 0)) { $('incomeHint').textContent = 'Укажи сумму.'; return; }
+  btn.disabled = true;
+  try {
+    await bapi('income_add', { amount, currency: f.currency.value, account: f.account.value, date: f.date.value, key: 'app|inc|' + uid() });
+    close('incomeSheet'); haptic(); await loadWeek();
+  } catch (err) { $('incomeHint').textContent = err.message; }
+  btn.disabled = false;
+});
+
+// ---------- Сверка ----------
+async function loadRecon() {
+  const box = $('secRecon'), r = bstate.recon;
+  try {
+    await needSettings();
+    let body;
+    if (r.mode === 'week') body = { week_start: r.from || bstate.week || undefined };
+    else body = { from: r.from, to: r.to };
+    const res = await bapi('reconcile', body);
+    r.from = res.from; r.to = res.to;
+    let closed = null;
+    if (r.mode === 'week') { const w = await bapi('week_summary', { week_start: res.from }); closed = w.closed; }
+    renderRecon(res, closed);
+  } catch (e) { errBox(box, e); }
+}
+const STATUS = { ok: ['сходится', 'st-ok'], mismatch: ['не сходится', 'st-bad'], incomplete: ['не хватает остатков', 'st-inc'] };
+function renderRecon(r, closed) {
+  const box = $('secRecon'), st = bstate.recon;
+  const nav = st.mode === 'week'
+    ? weekNav(r.from, r.to, (k) => { st.from = iso(addDays(pd(st.from), k)); loadRecon(); },
+        el('button', { class: 'back', onclick: () => openReconRange(r) }, 'Интервал'))
+    : el('div', { class: 'daynav' }, el('b', {}, `${short(r.from)} — ${short(r.to)}`),
+        el('button', { class: 'back', onclick: () => { st.mode = 'week'; st.from = null; loadRecon(); } }, 'По неделям'));
+  const [label, cls] = STATUS[r.status];
+  const t = r.total;
+  const head = card(
+    el('div', { class: 'row-between' }, el('b', { class: cls, style: 'font-size:20px' }, label),
+      closed ? el('span', { class: 'hint' }, `неделя закрыта · ${STATUS[closed.status] ? STATUS[closed.status][0] : ''}`) : null),
+    el('div', { class: 'rows' },
+      el('div', { class: 'rw' }, el('span', {}, `На начало ${short(r.balance_dates.start)}`), el('b', {}, t.start_rub != null ? money(t.start_rub) : '—')),
+      el('div', { class: 'rw' }, el('span', {}, 'Должно быть в конце'), el('b', {}, t.expected_rub != null ? money(t.expected_rub) : '—')),
+      el('div', { class: 'rw' }, el('span', {}, `Факт (вечер ${short(r.to)})`), el('b', {}, t.end_rub != null ? money(t.end_rub) : '—')),
+      el('div', { class: 'sum' }, el('span', {}, 'Разница'), el('span', { class: cls }, t.diff_rub != null ? money(t.diff_rub) : '—'))),
+    r.transfer_loss_rub ? el('div', { class: 'hint' }, `Потери на переводах (комиссия/курс): ${money(r.transfer_loss_rub)}`) : null,
+    el('div', { class: 'hint' }, `Всё в ₽ по курсу ЦБ на ${r.rate_day ? short(r.rate_day) : '—'}. Сходится — разница до ${n(r.tolerance_rub)} ₽.`));
+
+  const accs = card(el('b', {}, 'Остатки по счетам'),
+    ...r.accounts.map((a) => {
+      const [al, acl] = STATUS[a.status];
+      return el('div', { class: 'acc', 'data-acc': a.account },
+        el('div', { class: 'row-between' }, el('b', {}, a.label), el('span', { class: acl, style: 'font-size:13px;font-weight:600' }, al)),
+        el('div', { class: 'grid2' },
+          el('label', { class: 'field' }, `Начало ${short(r.balance_dates.start)}, ${SYM[a.currency]}`,
+            el('input', { type: 'text', inputmode: 'decimal', 'data-k': 'start', value: a.start ?? '', placeholder: '—' })),
+          el('label', { class: 'field' }, `Конец (вечер ${short(r.to)}), ${SYM[a.currency]}`,
+            el('input', { type: 'text', inputmode: 'decimal', 'data-k': 'end', value: a.end ?? '', placeholder: '—' }))),
+        el('small', { class: 'hint' }, [
+          a.income ? `доход +${n(a.income)}` : null, a.transfers_in ? `переводы +${n(a.transfers_in)}` : null,
+          a.transfers_out ? `переводы −${n(a.transfers_out)}` : null, a.spent ? `траты −${n(a.spent)}` : null,
+          a.expected != null ? `ожидаемо ${money(a.expected, a.currency)}` : null,
+          a.diff != null ? `разница ${money(a.diff, a.currency)}${a.currency !== 'RUB' && a.diff_rub != null ? ` (${money(a.diff_rub)})` : ''}` : null,
+        ].filter(Boolean).join(' · ') || 'движений нет'),
+        a.statement_incomplete ? el('small', { class: 'st-inc' }, a.statement_until ? `выписка только по ${short(a.statement_until)}` : 'выписок по карте нет') : null);
+    }),
+    el('button', { class: 'btn', onclick: (e) => saveBalances(e.target, r) }, 'Сохранить остатки'));
+
+  const trs = card(
+    el('div', { class: 'row-between' }, el('b', {}, 'Переводы между своими счетами'),
+      el('button', { class: 'link', onclick: () => openTransfer(r) }, '＋ Перевод')),
+    r.transfers.length ? el('div', { class: 'rows' }, ...r.transfers.map((x) => el('div', { class: 'rw' },
+      el('span', { class: 'm' }, el('b', {}, `${accById(x.from_account).label} → ${accById(x.to_account).label}`),
+        el('small', {}, `${short(x.date)} · пришло ${money(x.received, x.received_currency)}`)),
+      el('span', { class: 'r' }, money(x.sent, x.sent_currency)),
+      el('button', { class: 'xdel', 'aria-label': 'Удалить', onclick: (e) => confirmDel(e.target, () => bapi('transfer_delete', { id: x.id }), loadRecon) }, '×'))))
+      : el('div', { class: 'hint' }, 'Перевод зарплаты на Kaspi, снятие наличных — сюда, иначе сверка не сойдётся.'));
+
+  const kids = [nav, head, accs, trs];
+  if (st.mode === 'week') kids.push(el('button', { class: closed ? 'btn ghost' : 'btn',
+    onclick: (e) => act(e.target, () => bapi('week_close', { week_start: r.from }), loadRecon) }, closed ? 'Закрыть неделю заново' : 'Закрыть неделю'));
+  box.replaceChildren(...kids);
+}
+async function saveBalances(btn, r) {
+  const jobs = [];
+  for (const row of document.querySelectorAll('#secRecon [data-acc]')) {
+    const acc = row.dataset.acc, a = r.accounts.find((x) => x.account === acc);
+    for (const inp of row.querySelectorAll('input[data-k]')) {
+      const k = inp.dataset.k, raw = inp.value.trim(), prev = a[k];
+      if (raw === '' && prev == null) continue;
+      if (raw === '') { jobs.push(() => bapi('balance_delete', { id: a[k + '_id'] })); continue; }
+      const v = parseAmount(raw.replace(/^-/, '')) * (raw.startsWith('-') ? -1 : 1);
+      if (!Number.isFinite(v)) { alert(`${a.label}: не понял сумму «${raw}»`); return; }
+      if (prev != null && Math.abs(prev - v) < 0.005) continue;
+      const date = k === 'start' ? r.balance_dates.start : r.balance_dates.end;
+      jobs.push(() => bapi('balance_set', { account: acc, amount: v, date, key: `app|bal|${acc}|${date}|${uid()}` }));
+    }
+  }
+  if (!jobs.length) return;
+  btn.disabled = true;
+  try { for (const j of jobs) await j(); haptic(); await loadRecon(); }
+  catch (e) { btn.disabled = false; alert(e.message); }
+}
+function openReconRange(r) {
+  const f = $('periodForm');
+  f.from.value = r.from; f.to.value = r.to;
+  f.dataset.target = 'recon'; open('periodSheet');
+}
+// шторка «Свой период» общая: для сверки — интервал остатков
+$('periodForm').addEventListener('submit', (e) => {
+  const f = e.target;
+  if (f.dataset.target !== 'recon') return;
+  e.preventDefault();
+  f.dataset.target = '';
+  if (f.to.value < f.from.value) return;
+  Object.assign(bstate.recon, { mode: 'range', from: f.from.value, to: f.to.value });
+  close('periodSheet'); loadRecon();
+});
+document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => { $('periodForm').dataset.target = ''; }, true));
+
+function openTransfer(r) {
+  const f = $('trForm');
+  f.reset(); accOptions(f.from, 'salary_bank'); accOptions(f.to, 'kaspi_2956');
+  const today = iso(new Date());
+  f.date.value = today >= r.from && today <= r.to ? today : r.from;
+  trLabels(); open('trSheet');
+}
+function trLabels() {
+  const f = $('trForm'), a = accById(f.from.value), b = accById(f.to.value);
+  $('trSentL').textContent = `Отправлено, ${SYM[a.currency]}`;
+  $('trRecvL').textContent = `Пришло, ${SYM[b.currency]}`;
+  f.received.placeholder = a.currency === b.currency ? 'как отправлено' : '';
+}
+['from', 'to'].forEach((k) => $('trForm')[k].addEventListener('change', trLabels));
+$('trForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('.btn'), sent = parseAmount(f.sent.value);
+  const received = f.received.value.trim() ? parseAmount(f.received.value) : null;
+  if (f.from.value === f.to.value) { $('trHint').textContent = 'Откуда и куда — разные счета.'; return; }
+  if (!(sent > 0)) { $('trHint').textContent = 'Укажи, сколько отправлено.'; return; }
+  btn.disabled = true;
+  try {
+    await bapi('transfer_add', { from: f.from.value, to: f.to.value, sent, received, date: f.date.value, key: 'app|tr|' + uid() });
+    close('trSheet'); haptic(); await loadRecon();
+  } catch (err) { $('trHint').textContent = err.message; }
+  btn.disabled = false;
+});
+
+// ---------- Регулярные платежи + настройки ----------
+async function loadRecs() {
+  const box = $('secRec');
+  try {
+    await needSettings();
+    bstate.recs = await bapi('recurring_list', { all: true });
+    renderRecs();
+  } catch (e) { errBox(box, e); }
+}
+function renderRecs() {
+  const box = $('secRec'), L = bstate.recs, st = bstate.settings.settings;
+  const act_ = L.items.filter((i) => i.active), off = L.items.filter((i) => !i.active);
+  const row = (i) => el('button', { class: 'item' + (i.active ? '' : ' out'), onclick: () => openRec(i) },
+    el('span', { class: 'm' }, el('b', {}, i.name),
+      el('small', {}, `${PERIOD_RU[i.period]}${i.period === 'monthly' ? `, ${i.due_day}-го` : ''} · след. ${short(i.next_date)}` + (i.active ? '' : ' · выключен'))),
+    el('span', { class: 'r' }, money(i.amount, i.currency),
+      el('small', {}, `в копилке ${n(i.accumulated)}${i.progress != null ? ` · ${Math.round(i.progress * 100)}%` : ''}`)));
+  const num = (k) => el('input', { type: 'text', inputmode: 'decimal', name: k, value: st[k] ?? '', placeholder: '—' });
+  box.replaceChildren(
+    card(el('div', { class: 'row-between' }, el('b', {}, 'Регулярные платежи'),
+        el('button', { class: 'link', onclick: () => openRec(null) }, '＋ Платёж')),
+      el('div', { class: 'hint' }, `В среднем в копилки ≈ ${money(L.weekly_estimate_rub)} в неделю`)),
+    act_.length ? el('div', { class: 'list' }, ...act_.map(row)) : el('div', { class: 'empty' }, 'Платежей нет.'),
+    off.length ? el('div', { class: 'list' }, ...off.map(row)) : null,
+    card(el('b', {}, 'Настройки'),
+      el('form', { id: 'setForm', class: 'rows', onsubmit: saveSettings },
+        el('label', { class: 'field' }, 'Недельная зарплата, ₽ (план и цель подушки)', num('weekly_salary_rub')),
+        el('label', { class: 'field' }, 'Лимит на жизнь в пятую пятницу, ₽', num('min_life_limit_rub')),
+        el('label', { class: 'field' }, 'Накопления в обычную неделю, ₽', num('savings_weekly_rub')),
+        el('label', { class: 'field' }, 'Сверка сходится, если разница до, ₽', num('reconcile_tolerance_rub')),
+        el('div', { class: 'hint', id: 'setHint' }),
+        el('button', { class: 'btn', type: 'submit' }, 'Сохранить настройки'))));
+}
+async function saveSettings(e) {
+  e.preventDefault();
+  const f = e.target, body = {};
+  for (const k of ['weekly_salary_rub', 'min_life_limit_rub', 'savings_weekly_rub', 'reconcile_tolerance_rub']) {
+    const raw = f[k].value.trim();
+    body[k] = raw === '' ? null : parseAmount(raw);
+    if (raw !== '' && !Number.isFinite(body[k])) { $('setHint').textContent = 'Не понял число.'; return; }
+  }
+  try { bstate.settings = await bapi('settings_set', body); haptic(); $('setHint').textContent = 'Сохранено.'; }
+  catch (err) { $('setHint').textContent = err.message; }
+}
+
+let recEditing = null;
+function openRec(i) {
+  recEditing = i;
+  const f = $('recForm');
+  f.reset();
+  $('recTitle').textContent = i ? i.name : 'Новый платёж';
+  f.name.value = i ? i.name : ''; f.amount.value = i ? i.amount : ''; f.currency.value = i ? i.currency : 'RUB';
+  f.due_day.value = i && i.due_day ? i.due_day : ''; f.next_date.value = i ? i.next_date : '';
+  f.note.value = i && i.note ? i.note : ''; f.active.checked = i ? i.active : true;
+  $('recActiveRow').hidden = !i; $('recDel').hidden = !i; $('recDel').dataset.confirm = ''; $('recDel').textContent = 'Удалить';
+  setRecPeriod(i ? i.period : 'monthly');
+  $('recHint').textContent = ''; open('recSheet');
+}
+function setRecPeriod(p) {
+  $('recForm').dataset.period = p;
+  document.querySelectorAll('#recPeriod [data-period]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.period === p)));
+  $('recDueRow').hidden = p !== 'monthly';
+  $('recNextRow').querySelector('input').required = p !== 'monthly';
+}
+document.querySelectorAll('#recPeriod [data-period]').forEach((b) => b.addEventListener('click', () => setRecPeriod(b.dataset.period)));
+$('recForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('.btn'), p = f.dataset.period, i = recEditing;
+  const body = { name: f.name.value.trim(), amount: parseAmount(f.amount.value), currency: f.currency.value, period: p,
+    note: f.note.value.trim() || null };
+  if (!body.name) { $('recHint').textContent = 'Укажи название.'; return; }
+  if (!(body.amount > 0)) { $('recHint').textContent = 'Укажи сумму.'; return; }
+  if (p === 'monthly') {
+    body.due_day = Number(f.due_day.value);
+    if (!(body.due_day >= 1 && body.due_day <= 31)) { $('recHint').textContent = 'Число месяца — от 1 до 31.'; return; }
+    if (f.next_date.value && (!i || f.next_date.value !== i.next_date)) body.next_date = f.next_date.value;
+  } else {
+    if (!f.next_date.value) { $('recHint').textContent = 'Укажи ближайшую дату.'; return; }
+    body.next_date = f.next_date.value;
+  }
+  btn.disabled = true;
+  try {
+    if (i) await bapi('recurring_update', { id: i.id, ...body, active: f.active.checked });
+    else await bapi('recurring_add', { ...body, key: 'app|rec|' + uid() });
+    close('recSheet'); haptic(); await loadRecs();
+  } catch (err) { $('recHint').textContent = err.message; }
+  btn.disabled = false;
+});
+$('recDel').addEventListener('click', async () => {
+  const b = $('recDel');
+  if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Точно удалить? Нажми ещё раз'; return; }
+  b.disabled = true;
+  try {
+    const r = await bapi('recurring_delete', { id: recEditing.id });
+    close('recSheet'); if (r.result === 'deactivated') alert('У платежа есть история копилки — он выключен, а не удалён.');
+    await loadRecs();
+  } catch (err) { $('recHint').textContent = err.message; }
+  b.disabled = false;
+});
+
+showSection(bstate.section);
 </script>
 </body>
 </html>
