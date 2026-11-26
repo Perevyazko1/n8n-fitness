@@ -941,7 +941,7 @@ function renderWeek(w) {
     el('div', { class: 'big', style: 'font-size:26px' }, money(c.saved_rub)),
     c.target_rub ? el('div', { class: 'progress' }, el('i', { style: `width:${Math.min(100, c.progress * 100)}%;background:var(--good)` })) : null,
     el('div', { class: 'hint' }, c.target_rub ? `${Math.round(c.progress * 100)}% · цель — одна недельная зарплата` : 'Укажи недельную зарплату в «Платежах» → Настройки.')));
-  box.replaceChildren(...kids);
+  box.replaceChildren(...kids.filter(Boolean));
 }
 
 function confirmDel(btn, fn, after, label) {
@@ -1040,7 +1040,7 @@ function renderRecon(r, closed) {
   const kids = [nav, head, accs, trs];
   if (st.mode === 'week') kids.push(el('button', { class: closed ? 'btn ghost' : 'btn',
     onclick: (e) => act(e.target, () => bapi('week_close', { week_start: r.from }), loadRecon) }, closed ? 'Закрыть неделю заново' : 'Закрыть неделю'));
-  box.replaceChildren(...kids);
+  box.replaceChildren(...kids.filter(Boolean));
 }
 async function saveBalances(btn, r) {
   const jobs = [];
@@ -1125,7 +1125,7 @@ function renderRecs() {
     el('span', { class: 'r' }, money(i.amount, i.currency),
       el('small', {}, `в копилке ${n(i.accumulated)}${i.progress != null ? ` · ${Math.round(i.progress * 100)}%` : ''}`)));
   const num = (k) => el('input', { type: 'text', inputmode: 'decimal', name: k, value: st[k] ?? '', placeholder: '—' });
-  box.replaceChildren(
+  box.replaceChildren(...[
     card(el('div', { class: 'row-between' }, el('b', {}, 'Регулярные платежи'),
         el('button', { class: 'link', onclick: () => openRec(null) }, '＋ Платёж')),
       el('div', { class: 'hint' }, `В среднем в копилки ≈ ${money(L.weekly_estimate_rub)} в неделю`)),
@@ -1138,7 +1138,7 @@ function renderRecs() {
         el('label', { class: 'field' }, 'Накопления в обычную неделю, ₽', num('savings_weekly_rub')),
         el('label', { class: 'field' }, 'Сверка сходится, если разница до, ₽', num('reconcile_tolerance_rub')),
         el('div', { class: 'hint', id: 'setHint' }),
-        el('button', { class: 'btn', type: 'submit' }, 'Сохранить настройки'))));
+        el('button', { class: 'btn', type: 'submit' }, 'Сохранить настройки')))].filter(Boolean));
 }
 async function saveSettings(e) {
   e.preventDefault();

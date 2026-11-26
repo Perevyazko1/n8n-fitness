@@ -160,7 +160,8 @@ class Rates:
 def _settings():
     with connection.cursor() as cur:
         cur.execute("SELECT key, value FROM budget_settings")
-        return {k: v for k, v in cur.fetchall()}
+        # Django регистрирует для psycopg2 jsonb-loader «как есть» — значение приходит строкой ('null', '0')
+        return {k: json.loads(v) if isinstance(v, str) else v for k, v in cur.fetchall()}
 
 
 def settings_get(b=None, user_id=None):
