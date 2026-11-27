@@ -44,6 +44,14 @@
 POST `/mcp-server/http` без токена → 401 Bearer, `/` и `/admin/` → 401 basic, `/healthz`, `robots.txt` → 200.
 Подключение в Claude Desktop — проверить при следующем заходе.
 
+**27.11.2026 — Safe Browsing пометил домен повторно, из-за этой дырки.** Префиксные location'ы
+открывали любой путь под `/mcp-server/`, `/mcp-oauth/`, `/.well-known/oauth-*`, а на неизвестный GET
+n8n отдаёт HTML-оболочку UI (= страницу входа n8n): `GET /mcp-server/http`, `/mcp-oauth/x`,
+`/.well-known/oauth-protected-resource` → 200 text/html. Теперь открыты только точные пути:
+`/mcp-oauth/{authorize,token,register,revoke}`, `/.well-known/oauth-authorization-server`,
+`/.well-known/oauth-protected-resource/mcp-server/http`, `= /mcp-server/http` (GET → 405).
+Проверка после любой правки: ни один публичный путь не должен отдавать `text/html` от n8n.
+
 ---
 
 ## Safe Browsing: «Опасный сайт» на n8n-fitness.ru

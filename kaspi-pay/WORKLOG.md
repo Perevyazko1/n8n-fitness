@@ -222,3 +222,16 @@ n8n разбирает и пишет в Postgres → ответ в бот, ит�
   - Применить: `2026-11-27_budget.sql` на сервере → деплой api → переимпорт `Kaspi_Statement_Bot.json` (у ноды Budget API
     проверить credential X-Cron-Secret). Потом через MCP: week_summary; balance_set/income_add с key `claude-probe-…` →
     balance_delete/income_delete.
+  - Деплой 26.11 (миграция, api, переимпорт — пользователь). Грабли: Django регистрирует для psycopg2 jsonb-loader
+    «как есть» → `budget_settings.value` приходил строкой `'null'` → 500 в «Неделе»/«Сверке» (`float('null')`), в
+    настройках `null`. Фикс: `json.loads` в `budget._settings` (других сырых jsonb-чтений нет, `budget_weeks` — через `->>`).
+    Тесты не поймали: читали настройки не через Django-курсор. Ещё: `replaceChildren(..., null)` печатает «null» текстом
+    (в отличие от `el()`), в бюджетных экранах дети теперь `.filter(Boolean)`.
+  - Проверено через MCP после фикса (executions 34021–34030): week_summary (неделя 20–26.11, взносы
+    1667/1067/2400/2500/3500 = 11134 ₽), settings_get, balance_set + income_add с `claude-probe-…` → reconcile
+    12345 + 1000 = ожидаемо 13345, повтор key → duplicate, ошибка счёта `nope` читаемая, обе пробы удалены
+    (на сервере budget_balances/income/reserve_moves = 0, recurring = 5).
+  - Навык kaspi-expenses дописан (раздел «Недельный бюджет», все 18 действий). Правка локальной synced-копии в аккаунт
+    НЕ уходит — пользователь загружает zip в claude.ai → Settings → Skills сам.
+  - Дальше: с пятницы 27.11 — зарплата в настройки и в «Неделю», остатки 4 счетов на 27.11, «Отложено»; Mini App в
+    браузере глазами ещё не смотрел никто, кроме пользователя.
