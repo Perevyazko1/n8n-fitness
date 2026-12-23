@@ -63,7 +63,6 @@ urlpatterns = [
     path("kaspi/expense-update", views.kaspi_expense_update),
     path("kaspi/cash-add", views.kaspi_cash_add),
     path("kaspi/cash-delete", views.kaspi_cash_delete),
-    # недельный бюджет: Mini App (initData) и n8n/MCP (X-Cron-Secret) — одни и те же действия budget.ACTIONS
-    path("kaspi/budget/<str:action>", views.kaspi_budget),
-    path("kaspi-bot/<str:action>", views.kaspi_bot),
+    # платёжный календарь Mini App (initData) — действия plan.ACTIONS
+    path("kaspi/plan/<str:action>", views.kaspi_plan),
 ]

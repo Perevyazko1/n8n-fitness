@@ -671,7 +671,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Запись от MCP Claude. Ошибка ввода → throw (исполнение падает с понятным текстом).\n// Категории — как в Django (backend/fitness/kaspi.py CATEGORIES), держать одинаковыми.\nconst CATS = ['shops', 'cafe', 'transport', 'fun', 'housing', 'subs', 'health', 'other'];\nconst b = $json.body || {};\nconst fail = (m) => { throw new Error(m); };\nconst vn = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));\nconst iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;\nconst id = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) fail(`bad id: ${v}`); return n; };\nconst bool = (v, what) => { if (typeof v !== 'boolean') fail(`${what} must be true/false`); return v; };\n\nif (b.action === 'update') {\n  // updates: [{ id, category?, excluded?, scope?: 'expense' (только эта трата) | 'merchant' (правило продавца:\n  //   все прошлые и будущие траты, ручные правки этих полей у его трат снимаются) }]\n  const list = Array.isArray(b.updates) ? b.updates : [];\n  if (!list.length || list.length > 500) fail('updates: 1..500 items');\n  const rows = list.map((u, ord) => {\n    const setCat = u.category !== undefined && u.category !== null;\n    const setExc = u.excluded !== undefined && u.excluded !== null;\n    if (!setCat && !setExc) fail(`id ${u.id}: nothing to update (category / excluded)`);\n    if (setCat && !CATS.includes(u.category)) fail(`id ${u.id}: bad category ${u.category}, allowed: ${CATS.join(', ')}`);\n    const scope = u.scope || 'expense';\n    if (!['expense', 'merchant'].includes(scope)) fail(`id ${u.id}: scope must be expense | merchant`);\n    return { id: id(u.id), set_cat: setCat, category: setCat ? u.category : null,\n             set_exc: setExc, excluded: setExc ? bool(u.excluded, 'excluded') : null, scope, ord };\n  });\n  return [{ json: { action: 'update', rows: JSON.stringify(rows) } }];\n}\n\nif (b.action === 'cash_add') {\n  // { amount > 0, currency: 'VND' | 'RUB', merchant, category, date?: 'YYYY-MM-DD' (сегодня по Вьетнаму),\n  //   excluded?: false, key?: строка-идемпотентность (повтор с тем же key не создаст дубль) }\n  const date = b.date === undefined ? iso(vn) : String(b.date);\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) fail('date: YYYY-MM-DD');\n  const days = (new Date(iso(vn)) - new Date(date)) / 864e5;\n  if (!(days >= 0 && days <= 366)) fail('date: not in the future and not older than a year');\n  const amount = Math.round(Number(String(b.amount ?? '').replace(/\\s/g, '').replace(',', '.')) * 100) / 100;\n  if (!(amount > 0 && amount < 1e9)) fail('amount must be > 0');\n  const currency = String(b.currency || '').toUpperCase();\n  if (!['VND', 'RUB'].includes(currency)) fail('currency: VND | RUB');\n  const category = b.category === undefined ? 'other' : b.category;\n  if (!CATS.includes(category)) fail(`bad category ${category}, allowed: ${CATS.join(', ')}`);\n  const excluded = b.excluded === undefined ? false : bool(b.excluded, 'excluded');\n  const merchant = String(b.merchant || '').split(/\\s+/).filter(Boolean).join(' ').slice(0, 120) || 'Наличные';\n  const mnorm = merchant.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim() || 'наличные';\n  const key = b.key === undefined ? '' : String(b.key).slice(0, 80);\n  return [{ json: { action: 'cash_add', date, amount, currency, merchant, mnorm, category, excluded, key } }];\n}\n\nif (b.action === 'cash_delete') {\n  // { id } — удалить можно только наличные (строки выписки вернулись бы со следующей выпиской)\n  return [{ json: { action: 'cash_delete', id: id(b.id) } }];\n}\n\n// Недельный бюджет — логика и валидация в Django (backend/fitness/budget.py), сюда только маршрут.\nconst BUDGET = [\"settings_get\", \"settings_set\", \"recurring_list\", \"recurring_add\", \"recurring_update\", \"recurring_delete\", \"payment_done\", \"reserve_commit\", \"reserve_undo\", \"balance_set\", \"balance_delete\", \"income_add\", \"income_delete\", \"transfer_add\", \"transfer_delete\", \"week_summary\", \"reconcile\", \"week_close\"];\nif (BUDGET.includes(b.action)) {\n  const { action, ...rest } = b;\n  return [{ json: { action: 'budget', name: action, body: rest } }];\n}\n\nfail(`unknown action \"${b.action}\": read (or no action) | update | cash_add | cash_delete | ${BUDGET.join(' | ')}`);"
+        "jsCode": "// Запись от MCP Claude. Ошибка ввода → throw (исполнение падает с понятным текстом).\n// Категории — как в Django (backend/fitness/kaspi.py CATEGORIES), держать одинаковыми.\nconst CATS = ['shops', 'cafe', 'transport', 'fun', 'housing', 'subs', 'health', 'other'];\nconst b = $json.body || {};\nconst fail = (m) => { throw new Error(m); };\nconst vn = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));\nconst iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;\nconst id = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) fail(`bad id: ${v}`); return n; };\nconst bool = (v, what) => { if (typeof v !== 'boolean') fail(`${what} must be true/false`); return v; };\n\nif (b.action === 'update') {\n  // updates: [{ id, category?, excluded?, scope?: 'expense' (только эта трата) | 'merchant' (правило продавца:\n  //   все прошлые и будущие траты, ручные правки этих полей у его трат снимаются) }]\n  const list = Array.isArray(b.updates) ? b.updates : [];\n  if (!list.length || list.length > 500) fail('updates: 1..500 items');\n  const rows = list.map((u, ord) => {\n    const setCat = u.category !== undefined && u.category !== null;\n    const setExc = u.excluded !== undefined && u.excluded !== null;\n    if (!setCat && !setExc) fail(`id ${u.id}: nothing to update (category / excluded)`);\n    if (setCat && !CATS.includes(u.category)) fail(`id ${u.id}: bad category ${u.category}, allowed: ${CATS.join(', ')}`);\n    const scope = u.scope || 'expense';\n    if (!['expense', 'merchant'].includes(scope)) fail(`id ${u.id}: scope must be expense | merchant`);\n    return { id: id(u.id), set_cat: setCat, category: setCat ? u.category : null,\n             set_exc: setExc, excluded: setExc ? bool(u.excluded, 'excluded') : null, scope, ord };\n  });\n  return [{ json: { action: 'update', rows: JSON.stringify(rows) } }];\n}\n\nif (b.action === 'cash_add') {\n  // { amount > 0, currency: 'VND' | 'RUB', merchant, category, date?: 'YYYY-MM-DD' (сегодня по Вьетнаму),\n  //   excluded?: false, key?: строка-идемпотентность (повтор с тем же key не создаст дубль) }\n  const date = b.date === undefined ? iso(vn) : String(b.date);\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) fail('date: YYYY-MM-DD');\n  const days = (new Date(iso(vn)) - new Date(date)) / 864e5;\n  if (!(days >= 0 && days <= 366)) fail('date: not in the future and not older than a year');\n  const amount = Math.round(Number(String(b.amount ?? '').replace(/\\s/g, '').replace(',', '.')) * 100) / 100;\n  if (!(amount > 0 && amount < 1e9)) fail('amount must be > 0');\n  const currency = String(b.currency || '').toUpperCase();\n  if (!['VND', 'RUB'].includes(currency)) fail('currency: VND | RUB');\n  const category = b.category === undefined ? 'other' : b.category;\n  if (!CATS.includes(category)) fail(`bad category ${category}, allowed: ${CATS.join(', ')}`);\n  const excluded = b.excluded === undefined ? false : bool(b.excluded, 'excluded');\n  const merchant = String(b.merchant || '').split(/\\s+/).filter(Boolean).join(' ').slice(0, 120) || 'Наличные';\n  const mnorm = merchant.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim() || 'наличные';\n  const key = b.key === undefined ? '' : String(b.key).slice(0, 80);\n  return [{ json: { action: 'cash_add', date, amount, currency, merchant, mnorm, category, excluded, key } }];\n}\n\nif (b.action === 'cash_delete') {\n  // { id } — удалить можно только наличные (строки выписки вернулись бы со следующей выпиской)\n  return [{ json: { action: 'cash_delete', id: id(b.id) } }];\n}\n\nfail(`unknown action \"${b.action}\": read (or no action) | update | cash_add | cash_delete`);"
       },
       "id": "ks-mcp-wparams",
       "name": "MCP Write Params",
@@ -757,30 +757,6 @@
               },
               "renameOutput": true,
               "outputKey": "cash_delete"
-            },
-            {
-              "conditions": {
-                "options": {
-                  "caseSensitive": true,
-                  "leftValue": "",
-                  "typeValidation": "strict",
-                  "version": 2
-                },
-                "conditions": [
-                  {
-                    "id": "sw-budget",
-                    "leftValue": "={{ $json.action }}",
-                    "rightValue": "budget",
-                    "operator": {
-                      "type": "string",
-                      "operation": "equals"
-                    }
-                  }
-                ],
-                "combinator": "and"
-              },
-              "renameOutput": true,
-              "outputKey": "budget"
             }
           ]
         },
@@ -907,41 +883,6 @@
         900
       ],
       "notes": "Нет action или 'read' → чтение. Любое другое → ветка записи (там неизвестное действие падает с ошибкой, а не читает молча)."
-    },
-    {
-      "parameters": {
-        "method": "POST",
-        "url": "=http://fitness-api:8001/api/kaspi-bot/{{ $json.name }}",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.body) }}",
-        "options": {
-          "response": {
-            "response": {
-              "neverError": true,
-              "fullResponse": false
-            }
-          },
-          "timeout": 30000
-        }
-      },
-      "id": "ks-mcp-budget",
-      "name": "Budget API",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        1100,
-        1400
-      ],
-      "credentials": {
-        "httpHeaderAuth": {
-          "id": "63SYGxUVPB6pDz0y",
-          "name": "X-Cron-Secret"
-        }
-      },
-      "notes": "Недельный бюджет: все budget-действия → Django fitness-api /api/kaspi-bot/<action> (X-Cron-Secret). Ответ {ok, …} / {ok:false, error} — never error, чтобы ошибка валидации доходила до Claude читаемой."
     }
   ],
   "connections": {
@@ -1258,13 +1199,6 @@
         [
           {
             "node": "Delete Cash",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Budget API",
             "type": "main",
             "index": 0
           }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Траты Kaspi</title>
 <!-- kaspi-pay Mini App (вариант C). API: /api/kaspi/summary | budget-set | expense-update | cash-add | cash-delete;
-     недельный бюджет — /api/kaspi/budget/<action> (backend/fitness/budget.py). Проект — kaspi-pay/WORKLOG.md -->
+     платёжный календарь — /api/kaspi/plan/<action> (backend/fitness/plan.py). Проект — kaspi-pay/WORKLOG.md -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
@@ -64,6 +64,7 @@
   .daynav .back { font-size: 13.5px; font-weight: 600; padding: 0 10px; }
   button.day-head { border: 0; background: none; width: 100%; cursor: pointer; text-align: left; }
   .bars span { font-size: 11px; line-height: 14px; color: var(--hint); }
+  .bars span.lim { margin-top: -2px; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .progress { height: 8px; border-radius: 999px; background: var(--soft); overflow: hidden; }
   .progress i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
   .tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; background: var(--bg); border-radius: 12px; padding: 4px; }
@@ -129,8 +130,8 @@
   .seg button[aria-pressed="true"] { background: var(--bg); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
   .field input[type="text"] { font-size: 15px; }
   .btn.danger { background: none; color: var(--bad); height: 40px; }
-  /* разделы: Траты / Неделя / Сверка / Платежи */
-  .sections { grid-template-columns: repeat(4, 1fr); }
+  /* разделы: Траты / Календарь */
+  .sections { grid-template-columns: repeat(2, 1fr); }
   .btn.ghost { background: var(--soft); color: var(--text); height: 44px; }
   .btn.small { height: 36px; width: auto; padding: 0 14px; font-size: 13.5px; border-radius: 10px; flex: none; }
   .btn.done { background: none; color: var(--good); }
@@ -149,15 +150,103 @@
   .acc .grid2 input { padding: 10px; font-size: 16px; font-weight: 600; }
   .field select, .field textarea { border: 1px solid var(--sep); border-radius: 12px; padding: 12px; font-size: 15px; background: var(--bg); color: var(--text); width: 100%; }
   .seg3 { grid-template-columns: repeat(3, 1fr); }
+  /* ---- платёжный календарь ---- */
+  @media (min-width: 900px) { main.wide { max-width: 1240px; } main.wide .sections { max-width: 320px; } }
+  .pc-top { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+  .pc-top .daynav { min-width: 280px; }
+  .pc-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pc-top .pc-actions { width: 360px; }
+  .pc-actions .btn, .pc-actions .add-cash { height: 46px; }
+  .pc-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--hint); }
+  .pc-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .pc-legend i { display: block; width: 12px; height: 12px; border-radius: 3px; }
+  .pc-legend i.ln { width: 18px; height: 3px; background: var(--link); }
+  .pc-legend i.fr { width: 3px; height: 14px; border-radius: 0; background: var(--accent); }
+  .pc-seg { background: var(--c); box-sizing: border-box; }
+  .pc-seg.plan { background: repeating-linear-gradient(135deg, var(--c) 0 2px, transparent 2px 5px); box-shadow: inset 0 0 0 1px var(--c); }
+  .pc-seg.op { cursor: pointer; }
+  .pc-seg.op:hover { filter: brightness(1.2); }
+  .pc-weeks { display: flex; }
+  .pc-week { border: 0; background: none; text-align: left; cursor: pointer; padding: 6px 8px; min-width: 0; border-radius: 0 10px 10px 0;
+    display: flex; flex-direction: column; gap: 1px; font-size: 12px; box-shadow: inset 2px 0 0 var(--accent); }
+  .pc-week > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc-week b { font-size: 13px; }
+  .pc-week.alt { background: var(--soft); }
+  .pc-week.sel { background: color-mix(in srgb, var(--accent) 26%, var(--bg)); }
+  .pc-plot { position: relative; margin-top: 18px; }
+  .pc-cols { display: flex; }
+  .pc-col { position: relative; flex: 1 1 0; min-width: 0; cursor: pointer; border-left: 2px solid transparent; user-select: none; -webkit-user-select: none; }
+  .pc-col.alt { background: color-mix(in srgb, var(--hint) 7%, transparent); }
+  .pc-col.fri { border-left-color: var(--accent); }
+  .pc-col.sel { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+  .pc-col.drop { background: color-mix(in srgb, var(--good) 30%, transparent); }
+  .pc-col:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .pc-col.today::after { content: ""; position: absolute; top: 0; bottom: 46px; left: 50%; border-left: 1.5px dashed var(--accent); pointer-events: none; }
+  .pc-today { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); font-size: 11.5px; font-weight: 600; white-space: nowrap;
+    padding: 1px 7px; border-radius: 6px; color: var(--link); background: color-mix(in srgb, var(--accent) 22%, var(--bg)); z-index: 1; }
+  .pc-up, .pc-down { position: absolute; left: 18%; right: 18%; display: flex; z-index: 1; }
+  .pc-up { flex-direction: column-reverse; } .pc-down { flex-direction: column; }
+  .pc-col em { position: absolute; left: -14px; right: -14px; text-align: center; font-style: normal; font-size: 11px; font-weight: 600; white-space: nowrap;
+    color: var(--hint); pointer-events: none; z-index: 2; font-variant-numeric: tabular-nums; }
+  .pc-col em.in { color: var(--good); font-weight: 700; }
+  .pc-ax { position: absolute; left: 0; right: 0; bottom: 0; height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 11.5px; line-height: 15px; color: var(--hint); }
+  .pc-col.we .pc-ax { color: var(--text); }
+  .pc-col.today .pc-ax { color: var(--link); }
+  .pc-col.sel .pc-ax { background: var(--accent); color: var(--accent-text); }
+  .pc-zero { position: absolute; left: 0; right: 0; height: 1px; background: var(--sep); pointer-events: none; }
+  .pc-line { position: absolute; left: 0; right: 0; top: 0; pointer-events: none; z-index: 2; }
+  .pc-line svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .pc-line polyline { stroke: var(--link); }
+  .pc-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pc-flow { min-width: 260px; }
+  .pc-flow button { height: 36px; font-size: 13.5px; }
+  .pc-tgl { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 12px; background: var(--soft);
+    font-size: 13.5px; font-weight: 600; cursor: pointer; }
+  .pc-tgl input { width: 18px; height: 18px; accent-color: var(--accent); }
+  .pc-over { border: 0; min-height: 44px; padding: 0 14px; border-radius: 12px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, var(--bg)); }
+  .pc-over.on { background: var(--bad); color: #fff; }
+  .pc-over:disabled { opacity: .5; cursor: default; }
+  .pc-rows { display: flex; flex-direction: column; }
+  .pc-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 0; }
+  .pc-row + .pc-row { border-top: 1px solid var(--sep); }
+  .pc-check { flex: none; width: 24px; height: 24px; border-radius: 7px; border: 1.5px solid var(--hint); background: none; padding: 0;
+    font-size: 14px; font-weight: 700; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .pc-check.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .pc-check.dot { border: 0; cursor: default; }
+  .pc-check.dot::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+  .pc-date { flex: none; width: 92px; font-variant-numeric: tabular-nums; font-size: 14px; }
+  .pc-main { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; }
+  button.pc-main { cursor: pointer; }
+  .pc-main b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pc-main small { display: block; color: var(--hint); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pc-chip { flex: none; max-width: 38%; padding: 2px 9px; border-radius: 8px; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--text); background: color-mix(in srgb, var(--c) 24%, var(--bg)); box-shadow: inset 3px 0 0 var(--c); }
+  .pc-amt { flex: none; text-align: right; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pc-amt.in { color: var(--good); }
+  .pc-handle { flex: none; width: 24px; text-align: center; color: var(--hint); cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
+  @media (min-width: 900px) { .pc-chip { width: 170px; max-width: none; } .pc-amt { width: 120px; } }
+  .pc-ghost { position: fixed; z-index: 30; pointer-events: none; padding: 6px 10px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    background: var(--accent); color: var(--accent-text); box-shadow: 0 6px 18px rgba(0,0,0,.3); }
+  body.pc-dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+  .pc-menu { position: fixed; z-index: 20; display: none; flex-direction: column; min-width: 210px; padding: 6px; border-radius: 14px;
+    background: var(--bg); box-shadow: 0 10px 30px rgba(0,0,0,.35), 0 0 0 1px var(--sep); }
+  .pc-menu.open { display: flex; }
+  .pc-menu button { border: 0; background: none; text-align: left; padding: 10px 12px; border-radius: 9px; cursor: pointer; font-size: 14px; }
+  .pc-menu button:hover { background: var(--soft); }
+  .pc-menu button.danger { color: var(--bad); }
+  .pc-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; display: none; max-width: min(92vw, 520px);
+    padding: 12px 16px; border-radius: 14px; background: var(--text); color: var(--bg); font-size: 14px; font-weight: 600; }
+  .pc-toast.open { display: block; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
   <div class="tabs sections" role="tablist" id="sections">
     <button role="tab" data-s="spend">Траты</button>
-    <button role="tab" data-s="week">Неделя</button>
-    <button role="tab" data-s="recon">Сверка</button>
-    <button role="tab" data-s="rec">Платежи</button>
+    <button role="tab" data-s="cal">Календарь</button>
   </div>
   <div id="secSpend" style="display:contents">
   <div class="chips" id="cards" role="group" aria-label="Карта"></div>
@@ -180,68 +269,69 @@
   <div id="list"></div>
   <div class="fresh" id="fresh"></div>
   </div>
-  <div id="secWeek" style="display:none"></div>
-  <div id="secRecon" style="display:none"></div>
-  <div id="secRec" style="display:none"></div>
+  <div id="secCal" style="display:none"></div>
 </main>
+<div class="pc-menu" id="pcMenu" role="menu"></div>
+<div class="pc-toast" id="pcToast" role="status"></div>
 
-<!-- шторка: зарплата / доход -->
-<div class="scrim" id="incomeSheet">
-  <form class="sheet" id="incomeForm" novalidate>
+<!-- шторка: операция календаря (приход / расход, план или факт) -->
+<div class="scrim" id="opSheet">
+  <form class="sheet" id="opForm" novalidate>
     <div class="grab"></div>
-    <div class="row-between"><h2>Зарплата</h2><button type="button" class="x" data-close aria-label="Закрыть">×</button></div>
-    <label class="field">Сумма<input class="money" type="text" name="amount" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+    <div class="row-between"><h2 id="opTitle">Операция</h2><button type="button" class="x" data-close aria-label="Закрыть">×</button></div>
+    <div class="seg" id="opDir" role="group" aria-label="Тип">
+      <button type="button" data-dir="in">Приход</button>
+      <button type="button" data-dir="out">Расход</button>
+    </div>
+    <label class="field">Назначение<input type="text" name="title" maxlength="120" placeholder="Например: зарплата, аренда, налог"></label>
     <div class="grid2">
-      <label class="field">Валюта<select name="currency"><option>RUB</option><option>KZT</option><option>VND</option></select></label>
-      <label class="field">Дата<input type="date" name="date" required></label>
+      <label class="field">Сумма, ₽<input type="text" name="amount" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+      <label class="field">Дата<input type="date" name="date"></label>
     </div>
-    <label class="field">Куда пришла<select name="account"></select></label>
-    <div class="hint" id="incomeHint">Зарплата приходит на банк зарплаты. Перевод на Kaspi — отдельно, в «Сверке».</div>
-    <button class="btn" type="submit">Записать</button>
-  </form>
-</div>
-
-<!-- шторка: перевод между своими счетами -->
-<div class="scrim" id="trSheet">
-  <form class="sheet" id="trForm" novalidate>
-    <div class="grab"></div>
-    <div class="row-between"><h2>Перевод между счетами</h2><button type="button" class="x" data-close aria-label="Закрыть">×</button></div>
-    <div class="grid2">
-      <label class="field">Откуда<select name="from"></select></label>
-      <label class="field">Куда<select name="to"></select></label>
+    <label class="field">Статья<input type="text" name="article" maxlength="60" list="opArticles" autocomplete="off" placeholder="Зарплата, жильё, налог…"></label>
+    <datalist id="opArticles"></datalist>
+    <label class="field">Комментарий<input type="text" name="comment" maxlength="300"></label>
+    <label class="toggle"><span>Подтверждён<small>Уже случилось — идёт в факт, слева от «Сегодня»</small></span><input type="checkbox" name="confirmed"></label>
+    <button type="button" class="link" id="opSplitOn" style="align-self:flex-start">Разбить на части</button>
+    <div class="field" id="opSplit" hidden>Разбить на части
+      <div class="grid2">
+        <label class="field">Частей<input type="number" name="parts" min="2" max="24" value="2" inputmode="numeric"></label>
+        <label class="field">Шаг<select name="step"><option value="week">неделя</option><option value="2w">2 недели</option><option value="month" selected>месяц</option></select></label>
+      </div>
+      <div class="rows" id="opParts"></div>
+      <button type="button" class="link" id="opSplitOff" style="align-self:flex-start">Не разбивать</button>
     </div>
-    <div class="grid2">
-      <label class="field"><span id="trSentL">Отправлено</span><input type="text" name="sent" inputmode="decimal" autocomplete="off"></label>
-      <label class="field"><span id="trRecvL">Пришло</span><input type="text" name="received" inputmode="decimal" autocomplete="off"></label>
-    </div>
-    <label class="field">Дата<input type="date" name="date" required></label>
-    <div class="hint" id="trHint">Это не трата и не доход. Разница «отправлено − пришло» — комиссия и курс.</div>
-    <button class="btn" type="submit">Записать перевод</button>
-  </form>
-</div>
-
-<!-- шторка: регулярный платёж -->
-<div class="scrim" id="recSheet">
-  <form class="sheet" id="recForm" novalidate>
-    <div class="grab"></div>
-    <div class="row-between"><h2 id="recTitle">Платёж</h2><button type="button" class="x" data-close aria-label="Закрыть">×</button></div>
-    <label class="field">Название<input type="text" name="name" maxlength="80" placeholder="Например: Кредит"></label>
-    <div class="grid2">
-      <label class="field">Сумма<input type="text" name="amount" inputmode="decimal" autocomplete="off"></label>
-      <label class="field">Валюта<select name="currency"><option>RUB</option><option>KZT</option><option>VND</option></select></label>
-    </div>
-    <div class="seg seg3" id="recPeriod" role="group" aria-label="Как часто">
-      <button type="button" data-period="weekly">Каждую неделю</button>
-      <button type="button" data-period="biweekly">Раз в 2 недели</button>
-      <button type="button" data-period="monthly">Раз в месяц</button>
-    </div>
-    <label class="field" id="recDueRow">Число месяца<input type="number" name="due_day" min="1" max="31" inputmode="numeric"></label>
-    <label class="field" id="recNextRow">Ближайшая дата<input type="date" name="next_date"></label>
-    <label class="field">Заметка<input type="text" name="note" maxlength="200"></label>
-    <label class="toggle" id="recActiveRow"><span>Активен<small>Выключенный не копится и не показывается в неделе</small></span><input type="checkbox" name="active"></label>
-    <div class="hint" id="recHint"></div>
+    <div class="hint" id="opHint"></div>
     <button class="btn" type="submit">Сохранить</button>
-    <button class="btn danger" type="button" id="recDel" hidden>Удалить</button>
+    <div class="grid2" id="opActions" hidden>
+      <button class="btn ghost" type="button" id="opCopy">Копировать</button>
+      <button class="btn danger" type="button" id="opDel" style="height:44px">Удалить</button>
+    </div>
+  </form>
+</div>
+
+<!-- шторка: подтвердить операцию — на какую дату поставить -->
+<div class="scrim" id="confSheet">
+  <form class="sheet" id="confForm" novalidate>
+    <div class="grab"></div>
+    <div class="row-between"><h2>На какую дату поставить?</h2><button type="button" class="x" data-close aria-label="Закрыть">×</button></div>
+    <div class="hint" id="confWhat"></div>
+    <label class="field">Дата оплаты (сегодня или раньше)<input type="date" name="date" required></label>
+    <div class="hint" id="confHint"></div>
+    <button class="btn" type="submit">Подтвердить</button>
+  </form>
+</div>
+
+<!-- шторка: начальный остаток -->
+<div class="scrim" id="anchorSheet">
+  <form class="sheet" id="anchorForm" novalidate>
+    <div class="grab"></div>
+    <div class="row-between"><h2>Начальный остаток</h2><button type="button" class="x" data-close aria-label="Закрыть">×</button></div>
+    <label class="field">Сколько денег всего, ₽<input class="money" type="text" name="amount" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+    <label class="field">На начало дня<input type="date" name="date" required></label>
+    <div class="hint">От этой суммы считается линия остатка: доходы прибавляем, расходы отнимаем. Разошлось с реальностью — впиши сегодняшнюю сумму и сегодняшнюю дату.</div>
+    <div class="hint" id="anchorHint"></div>
+    <button class="btn" type="submit">Сохранить</button>
   </form>
 </div>
 
@@ -481,7 +571,7 @@ function renderBudget(b) {
   const canToday = tday.plan - tday.rub;
   const exhausted = left <= 0;
   const k = (v) => N > 10 && Math.abs(v) >= 1000 ? (Math.abs(v) / 1000).toFixed(1).replace('.', ',').replace(',0', '') + 'к' : n(v);
-  const H = 56, LBL = 18;                                   // высота столбиков; место под подпись дня
+  const H = 56, LBL = N <= 10 ? 34 : 18;                    // высота столбиков; место под подпись дня (+ строка лимита дня)
   const max = Math.max(1, futurePlan, ...days.map((d) => Math.max(d.rub, d.past ? d.plan : 0)));
   const px = (v) => Math.max(3, Math.round(Math.max(0, v) / max * H));
   const bars = el('div', { class: 'bars', style: `grid-template-columns:repeat(${N},1fr);height:${H + LBL + 16}px` },
@@ -490,11 +580,12 @@ function renderBudget(b) {
       'aria-label': d.past ? `${dayTitle(d.date, today)}: ${n(d.rub)} ₽, план ${n(d.plan)} ₽` + (d.over ? `, перерасход ${n(d.rub - d.plan)} ₽` : '')
         : `${dayTitle(d.date, today)}: можно ${n(futurePlan)} ₽`,
       onclick: () => openDay(d.date) },
-      d.past ? (d.over ? el('em', {}, '+' + k(d.rub - d.plan)) : null) : (N <= 10 ? el('em', { class: 'env' }, k(futurePlan)) : null),
+      d.past && d.over ? el('em', {}, '+' + k(d.rub - d.plan)) : null,
       d.past ? el('i', { class: [d.date === today ? 'today' : '', d.over ? 'over' : ''].join(' ').trim() || null, style: `height:${px(d.rub)}px` })
         : el('i', { class: 'env', style: `height:${futurePlan ? px(futurePlan) : 3}px` }),
       d.past ? el('b', { class: 'plan', style: `bottom:${LBL + px(d.plan) - 1}px` }) : null,
-      el('span', {}, N <= 10 ? WD[pd(d.date).getDay()] : pd(d.date).getDate()))));
+      el('span', {}, N <= 10 ? WD[pd(d.date).getDay()] : pd(d.date).getDate()),
+      N <= 10 ? el('span', { class: 'lim' }, n(d.past ? d.plan : futurePlan)) : null)));
   const pct = Math.min(100, Math.max(0, a.spent_rub / L * 100));
   box.replaceChildren(
     el('div', { class: 'row-between' }, el('span', { class: 'hint' }, `Лимит · ${range}` + (a.source === 'auto' ? ' · из зарплаты' : '')),
@@ -514,7 +605,7 @@ function renderBudget(b) {
     el('div', { class: 'progress' }, el('i', { style: `width:${pct}%;${exhausted ? 'background:var(--bad)' : ''}` })),
     exclLine(a, today),
     bars,
-    futureDays && N > 1 ? el('div', { class: 'hint' }, `было в начале ${n(L / N)} ₽ в день · планка — план дня, рамка — сколько можно дальше`) : null);
+    futureDays && N > 1 ? el('div', { class: 'hint' }, `было в начале ${n(L / N)} ₽ в день · под днём — его лимит, планка — он же на столбике`) : null);
 }
 
 function renderDayNav(s) {
@@ -685,15 +776,19 @@ $('limitForm').addEventListener('submit', async (e) => {
 $('periodForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = e.target;
-  if (f.dataset.target === 'recon') return;            // интервал сверки — обработчик ниже
   if (f.to.value < f.from.value) return;
   Object.assign(state, { period: 'custom', from: f.from.value, to: f.to.value, only_excluded: false });
   beforeDrill = null; close('periodSheet'); reload();
 });
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
   if (b.dataset.p === 'custom') {
-    const f = $('periodForm'), t = data ? data.budget.today : iso(new Date());
-    f.from.value = state.from || iso(addDays(pd(t), -6)); f.to.value = state.to || t;
+    // по умолчанию — текущий период лимита (идущий, иначе Пт–Чт по умолчанию);
+    // уже выбранный свой интервал (не один день) — оставляем, чтобы его можно было подправить
+    const f = $('periodForm'), b = data && data.budget, t = b ? b.today : iso(new Date());
+    const a = b && b.active, lim = a && !a.upcoming && !a.ended ? a : b && b.next_default;
+    const keep = state.period === 'custom' && state.from && !isDayView();
+    f.from.value = keep ? state.from : lim ? lim.start : iso(addDays(pd(t), -6));
+    f.to.value = keep ? state.to : lim ? lim.end : t;
     open('periodSheet'); return;
   }
   beforeDrill = null; Object.assign(state, { period: b.dataset.p, only_excluded: false }); reload();
@@ -802,410 +897,469 @@ $('cashForm').addEventListener('submit', async (e) => {
       category: cash.category || 'other', excluded: f.excluded.checked });
     close('cashSheet'); tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
     await reload();
+    if (bstate.section === 'cal') loadCal(true);
   } catch (err) { hint.textContent = err.message; }
   btn.disabled = false; btn.textContent = 'Добавить';
 });
 
-// ================= недельный бюджет: Неделя / Сверка / Платежи (budget.py) =================
-const bapi = (action, body) => api('budget/' + action, body || {});
-const SYM = { RUB: '₽', KZT: '₸', VND: '₫' };
-const money = (v, c) => `${Number(v) < 0 ? '−' : ''}${n(v)} ${SYM[c] || c || '₽'}`;
-const PERIOD_RU = { weekly: 'каждую неделю', biweekly: 'раз в 2 недели', monthly: 'раз в месяц' };
+// ================= платёжный календарь (backend/fitness/plan.py) =================
+// Слева от «Сегодня» — факт (выписка, наличные, подтверждённые ручные операции), справа — план
+// (ручные операции + «Жизнь» = дневной лимит). Просроченное на график не идёт — оно в таблице.
+const papi = (action, body) => api('plan/' + action, body || {});
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const haptic = () => tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
 const card = (...kids) => el('section', { class: 'card' }, ...kids);
-const weekRange = (ws, we) => `${wdShort(ws)} — ${wdShort(we)} ${MON[pd(we).getMonth()]}`;
-const errBox = (box, e) => box.replaceChildren(card(el('div', { class: 'error' }, e.message)));
-const bstate = { section: 'spend', week: null, recon: { mode: 'week', from: null, to: null }, settings: null, recs: null };
+const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+const PALETTE = ['#10b981','#14b8a6','#f59e0b','#a855f7','#ec4899','#3b82f6','#f43f5e','#0ea5e9','#ca8a04','#65a30d','#f97316','#6366f1'];
+const GREY = '#8b8b99';
+const artColor = (name) => {
+  if (!name) return GREY;
+  let h = 0; for (const ch of String(name).toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+};
+const segColor = (s) => s.source === 'kaspi' ? COLORS[s.category] : s.source === 'life' ? GREY : artColor(s.article || s.title);
+const sg = (v) => (Number(v) < 0 ? '−' : '') + n(v);
+const kk = (v) => { const a = Math.abs(v); return a >= 1000 ? (a / 1000).toFixed(a >= 10000 ? 0 : 1).replace('.', ',').replace(',0', '') + 'к' : n(a); };
+const dm = (s) => { const d = pd(s); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`; };
+const STATE_RU = { fact: 'факт', plan: 'план', overdue: 'просрочено' };
+const wideMq = window.matchMedia('(min-width: 900px)');
+const isWide = () => wideMq.matches;
+
+const bstate = { section: 'spend' };
 try { bstate.section = localStorage.getItem('kaspi.section') || 'spend'; } catch (e) {}
-const SECTIONS = { spend: 'secSpend', week: 'secWeek', recon: 'secRecon', rec: 'secRec' };
-
-async function needSettings() {
-  if (!bstate.settings) bstate.settings = await bapi('settings_get');
-  return bstate.settings;
-}
-function accOptions(sel, value) {
-  sel.replaceChildren(...bstate.settings.accounts.map((a) => el('option', { value: a.code, selected: a.code === value }, `${a.label} · ${a.currency}`)));
-}
-const accById = (code) => bstate.settings.accounts.find((a) => a.code === code) || {};
-
+const SECTIONS = { spend: 'secSpend', cal: 'secCal' };
 function showSection(s) {
+  if (!SECTIONS[s]) s = 'spend';
   bstate.section = s;
   try { localStorage.setItem('kaspi.section', s); } catch (e) {}
   for (const [k, id] of Object.entries(SECTIONS)) $(id).style.display = k === s ? 'contents' : 'none';
   document.querySelectorAll('#sections button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.s === s)));
-  if (s === 'spend') reload(); else if (s === 'week') loadWeek(); else if (s === 'recon') loadRecon(); else loadRecs();
+  document.querySelector('main').classList.toggle('wide', s === 'cal');
+  if (s === 'spend') reload(); else loadCal();
 }
 document.querySelectorAll('#sections button').forEach((b) => b.addEventListener('click', () => showSection(b.dataset.s)));
 
-// ---------- Неделя ----------
-async function loadWeek() {
-  const box = $('secWeek');
+const pc = { month: null, data: null, sel: null, flow: 'all', manual: true, scope: 'period', facts: {}, win: null };
+let toastT = null;
+function toast(msg) {
+  const t = $('pcToast'); t.textContent = msg; t.classList.add('open');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('open'), 2600);
+}
+
+async function loadCal(keep) {
   try {
-    await needSettings();
-    const w = await bapi('week_summary', bstate.week ? { week_start: bstate.week } : {});
-    bstate.week = w.week_start; renderWeek(w);
-  } catch (e) { errBox(box, e); }
+    const d = await papi('calendar', pc.month ? { month: pc.month } : {});
+    const fresh = !keep || !pc.data || pc.data.month !== d.month;
+    pc.data = d; pc.month = d.month; pc.facts = {};
+    if (fresh) {
+      const w = d.weeks.find((x) => x.start <= d.today && d.today <= x.end);
+      pc.sel = d.today >= d.from && d.today <= d.to && w ? [w.start, w.end] : null;
+      pc.scope = 'period'; pc.win = null;
+    }
+    renderCal();
+  } catch (e) { $('secCal').replaceChildren(card(el('div', { class: 'error' }, e.message))); }
 }
-function weekNav(ws, we, onMove, extra) {
-  return el('div', { class: 'daynav' },
-    el('button', { 'aria-label': 'Предыдущая неделя', onclick: () => onMove(-7) }, '‹'),
-    el('b', {}, weekRange(ws, we)),
-    el('button', { 'aria-label': 'Следующая неделя', onclick: () => onMove(7) }, '›'),
-    extra || null);
+function moveMonth(k) {
+  const [y, m] = pc.month.split('-').map(Number), d = new Date(y, m - 1 + k, 1);
+  pc.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; loadCal();
 }
-const moveWeek = (k) => { bstate.week = iso(addDays(pd(bstate.week), k)); loadWeek(); };
-async function act(btn, fn, after) {
-  btn.disabled = true;
-  try { await fn(); haptic(); await after(); } catch (e) { btn.disabled = false; alert(e.message); }
-}
+const monthDays = () => pc.data.days.filter((d) => d.date >= pc.data.from && d.date <= pc.data.to);
+const inSel = (date) => pc.sel && date >= pc.sel[0] && date <= pc.sel[1];
+const opById = (id) => [...pc.data.ops, ...pc.data.overdue].find((o) => o.id === id);
 
-function renderWeek(w) {
-  const box = $('secWeek');
-  const kids = [weekNav(w.week_start, w.week_end, moveWeek,
-    w.is_current ? null : el('button', { class: 'back', onclick: () => { bstate.week = null; loadWeek(); } }, 'Сейчас'))];
-  if (w.fifth_friday) kids.push(el('div', { class: 'banner' }, '🏦 ' + w.fifth_friday_note));
+function renderCal() {
+  const D = pc.data, wide = isWide(), md = monthDays();
+  const [y, m] = D.month.split('-').map(Number);
+  const cur = D.today >= D.from && D.today <= D.to;
+  const nav = el('div', { class: 'daynav' },
+    el('button', { 'aria-label': 'Предыдущий месяц', onclick: () => moveMonth(-1) }, '‹'),
+    el('b', {}, `${MONTHS[m - 1]} ${y}`),
+    el('button', { 'aria-label': 'Следующий месяц', onclick: () => moveMonth(1) }, '›'),
+    cur ? null : el('button', { class: 'back', onclick: () => { pc.month = null; loadCal(); } }, 'Сейчас'));
+  const actions = el('div', { class: 'pc-actions' },
+    el('button', { class: 'add-cash', type: 'button', onclick: addCashFromCal }, '＋ Наличные'),
+    el('button', { class: 'btn', type: 'button', onclick: () => openOp(null) }, '＋ Операция'));
 
-  // лимит на жизнь
-  const L = w.limit_rub, left = w.limit_left_rub;
-  kids.push(card(
-    el('div', { class: 'row-between' }, el('span', { class: 'hint' }, 'Лимит на жизнь'),
-      el('span', { class: 'hint' }, w.limit_source === 'manual' ? 'задан вручную' : w.limit_source === 'auto' ? 'из зарплаты' : 'по плану зарплаты')),
+  // остаток
+  const end = md[md.length - 1].balance_end;
+  const fut = md.filter((d) => d.date >= D.today && d.balance_end != null);
+  const low = fut.length ? fut.reduce((a, b) => (b.balance_end < a.balance_end ? b : a)) : null;
+  const a = D.anchor;
+  const kpi = a ? card(
     el('div', { class: 'row-between', style: 'align-items:flex-end' },
-      el('div', {}, el('div', { class: 'big', style: left < 0 ? 'color:var(--bad)' : '' }, money(left)),
-        el('div', { class: 'hint' }, left < 0 ? `перерасход · лимит ${money(L)}` : `осталось из ${money(L)}`)),
-      el('div', { style: 'text-align:right' }, el('div', { class: 'hint' }, 'потрачено'),
-        el('div', { style: 'font-size:20px;font-weight:700' }, money(w.spent_rub)))),
-    el('div', { class: 'progress' }, el('i', { style: `width:${L > 0 ? Math.min(100, Math.max(0, w.spent_rub / L * 100)) : (w.spent_rub > 0 ? 100 : 0)}%;${left < 0 ? 'background:var(--bad)' : ''}` })),
-    el('div', { class: 'rows' },
-      el('div', { class: 'rw' }, el('span', {}, 'Зарплата' + (w.income_planned ? ' (план)' : '')), el('b', {}, money(w.income_rub))),
-      el('div', { class: 'rw' }, el('span', {}, '− в копилки платежей'), el('b', {}, money(w.reserve_rub))),
-      el('div', { class: 'rw' }, el('span', {}, w.fifth_friday ? '− в подушку (пятая пятница)' : '− накопления'), el('b', {}, money(w.savings_rub))),
-      el('div', { class: 'sum' }, el('span', {}, '= на жизнь'), el('span', {}, money(w.life_limit_rub)))),
-    w.manual_limit_rub != null ? el('div', { class: 'hint' }, `Вручную задан лимит ${money(w.manual_limit_rub)} — он важнее расчёта.`) : null,
-    w.spent_excluded_rub ? el('div', { class: 'hint' }, `Ещё вне лимита: ${money(w.spent_excluded_rub)}`) : null));
+      el('div', {}, el('div', { class: 'hint' }, D.balance_now != null ? 'Остаток сегодня' : 'Остаток'),
+        el('div', { class: 'big', style: D.balance_now < 0 ? 'color:var(--bad)' : '' }, D.balance_now != null ? `${sg(D.balance_now)} ₽` : '—')),
+      el('div', { style: 'text-align:right' }, el('div', { class: 'hint' }, `на ${short(D.to)}` + (D.to > D.today ? ' · прогноз' : '')),
+        el('div', { style: `font-size:20px;font-weight:700;${end < 0 ? 'color:var(--bad)' : ''}` }, end != null ? `${sg(end)} ₽` : '—'))),
+    low && low.balance_end < 0 ? el('div', { class: 'banner' }, `Уходишь в минус ${short(low.date)}: ${sg(low.balance_end)} ₽`) :
+      low && cur ? el('div', { class: 'hint' }, `Минимум до конца месяца: ${sg(low.balance_end)} ₽ · ${short(low.date)}`) : null,
+    el('div', { class: 'row-between' },
+      el('span', { class: 'hint' }, `Начальный остаток ${sg(a.rub)} ₽ на ${short(a.date)}`),
+      el('button', { class: 'link', style: 'padding:0', onclick: openAnchor }, 'Изменить')),
+    D.has_limit ? null : el('div', { class: 'hint' }, 'Лимит в «Тратах» не задан — расход «Жизнь» в прогноз не входит.'))
+    : card(el('b', {}, 'Начальный остаток не задан'),
+      el('div', { class: 'hint' }, 'Укажи, сколько денег всего на какую-то дату — от неё пойдёт линия остатка: доходы прибавляем, расходы отнимаем.'),
+      el('button', { class: 'btn', onclick: openAnchor }, 'Задать начальный остаток'));
 
-  // зарплата
-  kids.push(card(
-    el('div', { class: 'row-between' }, el('b', {}, 'Зарплата недели'),
-      el('button', { class: 'link', onclick: () => openIncome(w) }, '＋ Записать')),
-    w.income.length ? el('div', { class: 'rows' }, ...w.income.map((i) => el('div', { class: 'rw' },
-      el('span', { class: 'm' }, el('b', {}, money(i.amount, i.currency)), el('small', {}, `${dayTitle(i.date, iso(new Date()))} · ${accById(i.account).label || i.account}`)),
-      i.currency !== 'RUB' && i.rub != null ? el('span', { class: 'hint' }, money(i.rub)) : null,
-      el('button', { class: 'xdel', 'aria-label': 'Удалить', onclick: (e) => confirmDel(e.target, () => bapi('income_delete', { id: i.id }), loadWeek) }, '×'))))
-      : el('div', { class: 'hint' }, w.income_planned && w.income_rub ? `Ещё не записана — считаем по плану ${money(w.income_rub)}.` : 'Ещё не записана.')));
-
-  // платежи недели
-  const due = w.payments_due, paid = w.payments_paid;
-  kids.push(card(
-    el('b', {}, 'Платежи на этой неделе'),
-    !due.length && !paid.length ? el('div', { class: 'hint' }, 'На этой неделе платежей нет.') : null,
-    ...due.map((p) => el('div', { class: 'rw' },
-      el('span', { class: 'm' }, el('b', {}, p.name),
-        el('small', { class: p.overdue ? 'st-bad' : '' }, (p.overdue ? 'просрочен · ' : '') + `до ${short(p.due)}` +
-          (p.accumulated != null ? ` · в копилке ${money(p.accumulated, p.currency)}` : ''))),
-      el('span', { class: 'r' }, money(p.amount, p.currency)),
-      w.week_start <= iso(new Date()) ? el('button', { class: 'btn small', onclick: (e) => act(e.target,
-        () => bapi('payment_done', { recurring_id: p.recurring_id, key: `app|pay|${p.recurring_id}|${p.due}` }), loadWeek) }, 'Оплачено') : null)),
-    ...paid.map((p) => el('div', { class: 'rw' },
-      el('span', { class: 'm' }, el('b', {}, p.name), el('small', { class: 'st-ok' }, `оплачено ${short(p.paid_date)}`)),
-      el('span', { class: 'r st-ok' }, '✓ ' + money(p.amount, p.currency))))));
-
-  // отложить из зарплаты
-  const res = w.reserve.filter((x) => x.week_amount > 0 || x.committed != null);
-  kids.push(card(
-    el('div', { class: 'row-between' }, el('b', {}, 'Отложить из зарплаты'),
-      el('span', { class: 'hint' }, w.reserve_committed ? 'отложено ✓' : 'план')),
-    res.length ? el('div', { class: 'rows' }, ...res.map((x) => el('div', { class: 'rw' },
-      el('span', { class: 'm' }, el('b', {}, x.name), el('small', {}, `к ${short(x.due)} · ${money(x.amount, x.currency)}`)),
-      el('span', { class: 'r' + (x.committed != null ? ' st-ok' : '') }, (x.committed != null ? '✓ ' : '') + money(x.week_amount, x.currency)))),
-      el('div', { class: 'sum' }, el('span', {}, 'Итого в копилки'), el('span', {}, money(w.reserve_rub))),
-      w.savings_rub ? el('div', { class: 'rw' }, el('span', {}, w.fifth_friday ? 'В подушку' : 'Накопления'),
-        el('b', { class: w.savings_committed_rub != null ? 'st-ok' : '' }, (w.savings_committed_rub != null ? '✓ ' : '') + money(w.savings_committed_rub ?? w.savings_rub))) : null)
-      : el('div', { class: 'hint' }, 'В копилки на этой неделе ничего не нужно.'),
-    !w.reserve_committed || (w.savings_rub && w.savings_committed_rub == null)
-      ? el('button', { class: 'btn', onclick: (e) => act(e.target, () => bapi('reserve_commit', { week_start: w.week_start }), loadWeek) }, 'Отложено')
-      : el('button', { class: 'btn ghost', onclick: (e) => confirmDel(e.target, () => bapi('reserve_undo', { week_start: w.week_start }), loadWeek, 'Отменить «Отложено»') }, 'Отменить «Отложено»')));
-
-  // копилки
-  const recs = w.reserve;
-  if (recs.length) kids.push(card(el('b', {}, 'Копилки платежей'),
-    ...recs.map((x) => el('div', { class: 'top-row' },
-      el('span', { class: 'line' }, el('span', {}, `${x.name} · до ${short(x.due)}`), el('b', {}, `${money(x.accumulated_now, x.currency)} из ${n(x.amount)}`)),
-      el('span', { class: 'track' }, el('i', { style: `width:${Math.max(2, x.progress * 100)}%;background:${x.progress >= 1 ? 'var(--good)' : 'var(--accent)'}` }))))));
-
-  // подушка
-  const c = w.cushion;
-  kids.push(card(
-    el('div', { class: 'row-between' }, el('b', {}, 'Подушка'), el('span', { class: 'hint' }, c.target_rub ? `цель ${money(c.target_rub)}` : 'цель не задана')),
-    el('div', { class: 'big', style: 'font-size:26px' }, money(c.saved_rub)),
-    c.target_rub ? el('div', { class: 'progress' }, el('i', { style: `width:${Math.min(100, c.progress * 100)}%;background:var(--good)` })) : null,
-    el('div', { class: 'hint' }, c.target_rub ? `${Math.round(c.progress * 100)}% · цель — одна недельная зарплата` : 'Укажи недельную зарплату в «Платежах» → Настройки.')));
-  box.replaceChildren(...kids.filter(Boolean));
+  const top = wide ? el('div', { class: 'pc-top' }, nav, actions) : nav;
+  $('secCal').replaceChildren(...[top, kpi, chartCard(md, wide), el('section', { class: 'card', id: 'pcTable' }), wide ? null : actions].filter(Boolean));
+  renderTable();
 }
 
-function confirmDel(btn, fn, after, label) {
-  if (btn.dataset.confirm !== '1') { btn.dataset.confirm = '1'; btn.dataset.label = btn.textContent; btn.textContent = label ? 'Точно? Ещё раз' : '?'; return; }
-  act(btn, fn, after);
+// ---------- график ----------
+function chartCard(md, wide) {
+  const D = pc.data, WIN = 14;
+  let vis = md;
+  if (!wide) {
+    if (pc.win == null) {
+      const ti = md.findIndex((d) => d.date === D.today);
+      pc.win = Math.max(0, Math.min(ti < 0 ? 0 : ti - 3, md.length - WIN));
+    }
+    vis = md.slice(pc.win, pc.win + WIN);
+  }
+  const H = wide ? 300 : 220, AX = 44, TOP = 22, BOT = 18;
+  const fin = Math.max(0, ...vis.map((d) => d.in_rub)), fout = Math.max(0, ...vis.map((d) => d.out_rub));
+  const bals = vis.map((d) => d.balance_end).filter((v) => v != null);
+  const bmax = Math.max(0, ...bals), bmin = Math.min(0, ...bals), fmax = Math.max(fin, fout, 1);
+  const common = bmax <= 3 * fmax && -bmin <= 3 * fmax;        // остаток в масштабе столбиков, если не давит их
+  let up = common ? Math.max(fin, bmax) : fin, down = common ? Math.max(fout, -bmin) : fout;
+  if (!common && bmin < 0) down = Math.max(down, fmax * 0.3);
+  const tot = Math.max(up + down, 1);
+  up = Math.max(up, tot * 0.18); down = Math.max(down, tot * 0.18);
+  const usable = H - TOP - BOT, pxF = usable / (up + down), zero = Math.round(TOP + up * pxF);
+  const pxB = common ? pxF : Math.min(pxF, bmax > 0 ? (zero - 6) / bmax : Infinity, bmin < 0 ? (H - zero - 6) / -bmin : Infinity);
+  const segEl = (s) => {
+    const h = Math.max(2, Math.round(s.rub * pxF)), op = s.source === 'manual' ? opById(s.id) : null;
+    return el('div', { class: 'pc-seg' + (s.state === 'plan' ? ' plan' : '') + (op ? ' op' : ''), style: `height:${h}px;--c:${segColor(s)}`,
+      title: `${s.title || s.article}: ${s.dir === 'in' ? '+' : '−'}${n(s.rub)} ₽ · ${STATE_RU[s.state]}`,
+      onclick: op ? (e) => { e.stopPropagation(); if (Date.now() - dragEnd > 250) openOp(op); } : null,
+      onmousedown: op ? (e) => e.stopPropagation() : null,
+      onpointerdown: op && wide ? (e) => startOpDrag(e, op) : null,
+      oncontextmenu: op ? (e) => opMenu(e, op) : null });
+  };
+  const cols = vis.map((d, i) => {
+    const date = pd(d.date), wd = date.getDay(), wk = D.weeks.findIndex((w) => w.start <= d.date && d.date <= w.end);
+    const ups = d.segs.filter((s) => s.dir === 'in'), downs = d.segs.filter((s) => s.dir === 'out')
+      .sort((a, b) => (a.state === 'plan') - (b.state === 'plan'));
+    const upH = ups.reduce((t, s) => t + Math.max(2, Math.round(s.rub * pxF)), 0);
+    const downH = downs.reduce((t, s) => t + Math.max(2, Math.round(s.rub * pxF)), 0);
+    const manualOut = downs.some((s) => s.source === 'manual');
+    return el('div', { class: ['pc-col', wk % 2 ? 'alt' : '', wd === 5 ? 'fri' : '', d.date === D.today ? 'today' : '',
+        wd === 0 || wd === 6 ? 'we' : '', inSel(d.date) ? 'sel' : ''].join(' ').trim(), 'data-date': d.date, role: 'button', tabindex: '0',
+        style: `height:${H + AX}px`,
+        'aria-label': `${dayTitle(d.date, D.today)}: приход ${n(d.in_rub)} ₽, расход ${n(d.out_rub)} ₽` + (d.balance_end != null ? `, остаток ${sg(d.balance_end)} ₽` : ''),
+        title: `${short(d.date)} · +${n(d.in_rub)} / −${n(d.out_rub)}` + (d.balance_end != null ? ` · остаток ${sg(d.balance_end)} ₽` : ''),
+        onclick: (e) => pickDay(d.date, e.shiftKey), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickDay(d.date, e.shiftKey); } },
+        onmousedown: (e) => { if (wide && e.button === 0 && !e.shiftKey) selDrag = { a: d.date, moved: false }; },
+        onmouseover: () => { if (selDrag && selDrag.a !== d.date) { selDrag.moved = true; pc.sel = [selDrag.a, d.date].sort(); paintSel(); } } },
+      d.date === D.today ? el('span', { class: 'pc-today' }, 'Сегодня') : null,
+      el('div', { class: 'pc-up', style: `bottom:${AX + H - zero}px` }, ...ups.map(segEl)),
+      el('div', { class: 'pc-down', style: `top:${zero}px` }, ...downs.map(segEl)),
+      d.in_rub ? el('em', { class: 'in', style: `bottom:${AX + H - zero + upH + 2}px` }, '+' + kk(d.in_rub)) : null,
+      manualOut && (wide || vis.length <= 14) ? el('em', { style: `top:${zero + downH + 2}px` }, '−' + kk(d.out_rub)) : null,
+      el('span', { class: 'pc-ax' }, el('b', {}, date.getDate()), WD[wd]));
+  });
+  // линия остатка: сплошная до сегодня, пунктир — прогноз
+  const pt = (d, i) => d.balance_end == null ? null : `${i + 0.5},${(zero - d.balance_end * pxB).toFixed(1)}`;
+  const solid = vis.map((d, i) => d.date <= D.today ? pt(d, i) : null).filter(Boolean).join(' ');
+  const dash = vis.map((d, i) => d.date >= D.today ? pt(d, i) : null).filter(Boolean).join(' ');
+  const line = el('div', { class: 'pc-line', style: `height:${H}px` });
+  line.innerHTML = `<svg viewBox="0 0 ${vis.length} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
+    `<polyline points="${solid}" fill="none" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>` +
+    `<polyline points="${dash}" fill="none" stroke-width="2.5" stroke-dasharray="6 5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
+  // лента недель Пт–Чт: на начало · приход · расход · осталось
+  const weeks = D.weeks.map((w, wi) => ({ w, wi, cnt: vis.filter((d) => d.date >= w.start && d.date <= w.end).length })).filter((x) => x.cnt);
+  const strip = el('div', { class: 'pc-weeks' }, ...weeks.map(({ w, wi, cnt }) => el('button', {
+    class: 'pc-week' + (wi % 2 ? ' alt' : '') + (pc.sel && pc.sel[0] === w.start && pc.sel[1] === w.end ? ' sel' : ''),
+    'data-week': w.start, style: `flex:${cnt} 1 0`,
+    onclick: () => { pc.sel = pc.sel && pc.sel[0] === w.start && pc.sel[1] === w.end ? null : [w.start, w.end]; pc.scope = 'period'; paintSel(); renderTable(); } },
+    el('b', {}, `${pd(w.start).getDate()}–${short(w.end)}`),
+    wide && cnt >= 4 ? el('span', { class: 'hint' }, w.balance_start != null ? `на начало ${sg(w.balance_start)}` : 'остатка нет') : null,
+    cnt >= 4 ? el('span', {}, el('span', { style: 'color:var(--good)' }, '+' + kk(w.in_rub)), ' · −' + kk(w.out_rub)) : null,
+    cnt >= 4 && w.balance_end != null ? el('span', { style: `font-weight:700;${w.balance_end < 0 ? 'color:var(--bad)' : ''}` }, (wide ? 'осталось ' : 'ост. ') + sg(w.balance_end)) : null)));
+  const legend = el('div', { class: 'pc-legend' },
+    el('span', {}, el('i', { class: 'pc-seg', style: `--c:${GREY}` }), 'Факт'),
+    el('span', {}, el('i', { class: 'pc-seg plan', style: `--c:${GREY}` }), 'План'),
+    el('span', {}, el('i', { class: 'ln' }), common ? 'Остаток' : 'Остаток (свой масштаб)'),
+    el('span', {}, el('i', { class: 'fr' }), 'Пятница'));
+  const winNav = wide ? null : el('div', { class: 'row-between' },
+    el('button', { class: 'btn ghost small', 'aria-label': 'Неделей раньше', disabled: pc.win <= 0, onclick: () => { pc.win = Math.max(0, pc.win - 7); renderCal(); } }, '‹'),
+    el('b', { style: 'font-size:14px' }, `${pd(vis[0].date).getDate()}–${short(vis[vis.length - 1].date)}`),
+    el('button', { class: 'btn ghost small', 'aria-label': 'Неделей позже', disabled: pc.win + WIN >= md.length, onclick: () => { pc.win = Math.min(md.length - WIN, pc.win + 7); renderCal(); } }, '›'));
+  return el('section', { class: 'card pc-chart' },
+    el('div', { class: 'row-between', style: 'flex-wrap:wrap' }, el('b', {}, 'Платежи по дням'), legend),
+    winNav, strip,
+    el('div', { class: 'pc-plot' }, el('div', { class: 'pc-cols' }, ...cols), el('div', { class: 'pc-zero', style: `top:${zero}px` }), line),
+    el('div', { class: 'hint' }, wide ? 'Клик по дню или неделе — список внизу, протяни по дням — диапазон. Операцию можно перетащить на другой день, правый клик — меню.'
+      : 'Тап по дню или неделе — список внизу. Тап по строке — правка, копия, разбивка.'));
 }
-
-function openIncome(w) {
-  const f = $('incomeForm');
-  f.reset(); accOptions(f.account, 'salary_bank');
-  f.currency.value = 'RUB';
-  const today = iso(new Date());
-  f.date.value = today >= w.week_start && today <= w.week_end ? today : w.week_start;
-  $('incomeHint').textContent = 'Зарплата приходит на банк зарплаты. Перевод на Kaspi — отдельно, в «Сверке».';
-  open('incomeSheet'); setTimeout(() => f.amount.focus(), 150);
+let selDrag = null, dragEnd = 0;
+function pickDay(date, shift) {
+  if (selDrag && selDrag.moved) return;
+  if (shift && pc.sel) pc.sel = [pc.sel[0], date].sort();
+  else pc.sel = pc.sel && pc.sel[0] === date && pc.sel[1] === date ? null : [date, date];
+  pc.scope = 'period'; paintSel(); renderTable();
 }
-$('incomeForm').account.addEventListener('change', (e) => { $('incomeForm').currency.value = accById(e.target.value).currency || 'RUB'; });
-$('incomeForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = e.target, btn = f.querySelector('.btn'), amount = parseAmount(f.amount.value);
-  if (!(amount > 0)) { $('incomeHint').textContent = 'Укажи сумму.'; return; }
-  btn.disabled = true;
-  try {
-    await bapi('income_add', { amount, currency: f.currency.value, account: f.account.value, date: f.date.value, key: 'app|inc|' + uid() });
-    close('incomeSheet'); haptic(); await loadWeek();
-  } catch (err) { $('incomeHint').textContent = err.message; }
-  btn.disabled = false;
+function paintSel() {
+  document.querySelectorAll('#secCal .pc-col').forEach((c) => c.classList.toggle('sel', !!inSel(c.dataset.date)));
+  document.querySelectorAll('#secCal .pc-week').forEach((w) => {
+    const x = pc.data.weeks.find((k) => k.start === w.dataset.week);
+    w.classList.toggle('sel', !!(pc.sel && x && pc.sel[0] === x.start && pc.sel[1] === x.end));
+  });
+}
+document.addEventListener('mouseup', () => {
+  if (!selDrag) return;
+  const moved = selDrag.moved; setTimeout(() => { selDrag = null; }, 0);
+  if (moved) { pc.scope = 'period'; renderTable(); }
 });
 
-// ---------- Сверка ----------
-async function loadRecon() {
-  const box = $('secRecon'), r = bstate.recon;
-  try {
-    await needSettings();
-    let body;
-    if (r.mode === 'week') body = { week_start: r.from || bstate.week || undefined };
-    else body = { from: r.from, to: r.to };
-    const res = await bapi('reconcile', body);
-    r.from = res.from; r.to = res.to;
-    let closed = null;
-    if (r.mode === 'week') { const w = await bapi('week_summary', { week_start: res.from }); closed = w.closed; }
-    renderRecon(res, closed);
-  } catch (e) { errBox(box, e); }
+// перетаскивание операции на день (только мышь): неподтверждённую — на сегодня и дальше, подтверждённую — на сегодня и раньше
+let opDrag = null;
+function startOpDrag(e, op) {
+  if (e.pointerType !== 'mouse' || e.button !== 0) return;
+  opDrag = { op, x: e.clientX, y: e.clientY, ghost: null, col: null };
 }
-const STATUS = { ok: ['сходится', 'st-ok'], mismatch: ['не сходится', 'st-bad'], incomplete: ['не хватает остатков', 'st-inc'] };
-function renderRecon(r, closed) {
-  const box = $('secRecon'), st = bstate.recon;
-  const nav = st.mode === 'week'
-    ? weekNav(r.from, r.to, (k) => { st.from = iso(addDays(pd(st.from), k)); loadRecon(); },
-        el('button', { class: 'back', onclick: () => openReconRange(r) }, 'Интервал'))
-    : el('div', { class: 'daynav' }, el('b', {}, `${short(r.from)} — ${short(r.to)}`),
-        el('button', { class: 'back', onclick: () => { st.mode = 'week'; st.from = null; loadRecon(); } }, 'По неделям'));
-  const [label, cls] = STATUS[r.status];
-  const t = r.total;
-  const head = card(
-    el('div', { class: 'row-between' }, el('b', { class: cls, style: 'font-size:20px' }, label),
-      closed ? el('span', { class: 'hint' }, `неделя закрыта · ${STATUS[closed.status] ? STATUS[closed.status][0] : ''}`) : null),
-    el('div', { class: 'rows' },
-      el('div', { class: 'rw' }, el('span', {}, `На начало ${short(r.balance_dates.start)}`), el('b', {}, t.start_rub != null ? money(t.start_rub) : '—')),
-      el('div', { class: 'rw' }, el('span', {}, 'Должно быть в конце'), el('b', {}, t.expected_rub != null ? money(t.expected_rub) : '—')),
-      el('div', { class: 'rw' }, el('span', {}, `Факт (вечер ${short(r.to)})`), el('b', {}, t.end_rub != null ? money(t.end_rub) : '—')),
-      el('div', { class: 'sum' }, el('span', {}, 'Разница'), el('span', { class: cls }, t.diff_rub != null ? money(t.diff_rub) : '—'))),
-    r.transfer_loss_rub ? el('div', { class: 'hint' }, `Потери на переводах (комиссия/курс): ${money(r.transfer_loss_rub)}`) : null,
-    el('div', { class: 'hint' }, `Всё в ₽ по курсу ЦБ на ${r.rate_day ? short(r.rate_day) : '—'}. Сходится — разница до ${n(r.tolerance_rub)} ₽.`));
+const colAt = (x, y) => { const t = document.elementFromPoint(x, y); return t && t.closest ? t.closest('.pc-col') : null; };
+document.addEventListener('pointermove', (e) => {
+  if (!opDrag) return;
+  if (!opDrag.ghost) {
+    if (Math.hypot(e.clientX - opDrag.x, e.clientY - opDrag.y) < 5) return;
+    opDrag.ghost = el('div', { class: 'pc-ghost' }, `${opDrag.op.title} · ${n(opDrag.op.rub)} ₽`);
+    document.body.append(opDrag.ghost); document.body.classList.add('pc-dragging');
+  }
+  opDrag.ghost.style.left = e.clientX + 12 + 'px'; opDrag.ghost.style.top = e.clientY + 12 + 'px';
+  const c = colAt(e.clientX, e.clientY);
+  if (c !== opDrag.col) { if (opDrag.col) opDrag.col.classList.remove('drop'); if (c) c.classList.add('drop'); opDrag.col = c; }
+});
+document.addEventListener('pointerup', async () => {
+  if (!opDrag) return;
+  const { op, ghost, col } = opDrag; opDrag = null;
+  if (!ghost) return;
+  ghost.remove(); document.body.classList.remove('pc-dragging'); dragEnd = Date.now();
+  if (!col) return;
+  col.classList.remove('drop');
+  const date = col.dataset.date, today = pc.data.today;
+  if (date === op.date) return;
+  if (op.confirmed && date > today) { toast('Подтверждённая операция — только на сегодня или раньше. Сними подтверждение, чтобы перенести вперёд.'); return; }
+  if (!op.confirmed && date < today) { toast('План — на сегодня и дальше. Уже оплачено? Отметь «подтверждён» и выбери дату.'); return; }
+  try { await papi('op_update', { id: op.id, date }); haptic(); await loadCal(true); } catch (err) { toast(err.message); }
+});
 
-  const accs = card(el('b', {}, 'Остатки по счетам'),
-    ...r.accounts.map((a) => {
-      const [al, acl] = STATUS[a.status];
-      return el('div', { class: 'acc', 'data-acc': a.account },
-        el('div', { class: 'row-between' }, el('b', {}, a.label), el('span', { class: acl, style: 'font-size:13px;font-weight:600' }, al)),
-        el('div', { class: 'grid2' },
-          el('label', { class: 'field' }, `Начало ${short(r.balance_dates.start)}, ${SYM[a.currency]}`,
-            el('input', { type: 'text', inputmode: 'decimal', 'data-k': 'start', value: a.start ?? '', placeholder: '—' })),
-          el('label', { class: 'field' }, `Конец (вечер ${short(r.to)}), ${SYM[a.currency]}`,
-            el('input', { type: 'text', inputmode: 'decimal', 'data-k': 'end', value: a.end ?? '', placeholder: '—' }))),
-        el('small', { class: 'hint' }, [
-          a.income ? `доход +${n(a.income)}` : null, a.transfers_in ? `переводы +${n(a.transfers_in)}` : null,
-          a.transfers_out ? `переводы −${n(a.transfers_out)}` : null, a.spent ? `траты −${n(a.spent)}` : null,
-          a.expected != null ? `ожидаемо ${money(a.expected, a.currency)}` : null,
-          a.diff != null ? `разница ${money(a.diff, a.currency)}${a.currency !== 'RUB' && a.diff_rub != null ? ` (${money(a.diff_rub)})` : ''}` : null,
-        ].filter(Boolean).join(' · ') || 'движений нет'),
-        a.statement_incomplete ? el('small', { class: 'st-inc' }, a.statement_until ? `выписка только по ${short(a.statement_until)}` : 'выписок по карте нет') : null);
-    }),
-    el('button', { class: 'btn', onclick: (e) => saveBalances(e.target, r) }, 'Сохранить остатки'));
-
-  const trs = card(
-    el('div', { class: 'row-between' }, el('b', {}, 'Переводы между своими счетами'),
-      el('button', { class: 'link', onclick: () => openTransfer(r) }, '＋ Перевод')),
-    r.transfers.length ? el('div', { class: 'rows' }, ...r.transfers.map((x) => el('div', { class: 'rw' },
-      el('span', { class: 'm' }, el('b', {}, `${accById(x.from_account).label} → ${accById(x.to_account).label}`),
-        el('small', {}, `${short(x.date)} · пришло ${money(x.received, x.received_currency)}`)),
-      el('span', { class: 'r' }, money(x.sent, x.sent_currency)),
-      el('button', { class: 'xdel', 'aria-label': 'Удалить', onclick: (e) => confirmDel(e.target, () => bapi('transfer_delete', { id: x.id }), loadRecon) }, '×'))))
-      : el('div', { class: 'hint' }, 'Перевод зарплаты на Kaspi, снятие наличных — сюда, иначе сверка не сойдётся.'));
-
-  const kids = [nav, head, accs, trs];
-  if (st.mode === 'week') kids.push(el('button', { class: closed ? 'btn ghost' : 'btn',
-    onclick: (e) => act(e.target, () => bapi('week_close', { week_start: r.from }), loadRecon) }, closed ? 'Закрыть неделю заново' : 'Закрыть неделю'));
-  box.replaceChildren(...kids.filter(Boolean));
+// ---------- таблица операций ----------
+function selRange() {
+  const D = pc.data;
+  return pc.sel || [D.from, D.to];
 }
-async function saveBalances(btn, r) {
-  const jobs = [];
-  for (const row of document.querySelectorAll('#secRecon [data-acc]')) {
-    const acc = row.dataset.acc, a = r.accounts.find((x) => x.account === acc);
-    for (const inp of row.querySelectorAll('input[data-k]')) {
-      const k = inp.dataset.k, raw = inp.value.trim(), prev = a[k];
-      if (raw === '' && prev == null) continue;
-      if (raw === '') { jobs.push(() => bapi('balance_delete', { id: a[k + '_id'] })); continue; }
-      const v = parseAmount(raw.replace(/^-/, '')) * (raw.startsWith('-') ? -1 : 1);
-      if (!Number.isFinite(v)) { alert(`${a.label}: не понял сумму «${raw}»`); return; }
-      if (prev != null && Math.abs(prev - v) < 0.005) continue;
-      const date = k === 'start' ? r.balance_dates.start : r.balance_dates.end;
-      jobs.push(() => bapi('balance_set', { account: acc, amount: v, date, key: `app|bal|${acc}|${date}|${uid()}` }));
+async function renderTable() {
+  const box = $('pcTable'); if (!box) return;
+  const D = pc.data, wide = isWide(), [from, to] = selRange(), over = pc.scope === 'overdue';
+  let rows;
+  if (over) rows = D.overdue.map((o) => ({ ...o, manual: true }));
+  else {
+    rows = D.ops.filter((o) => o.date >= from && o.date <= to && o.state !== 'overdue').map((o) => ({ ...o, manual: true }));
+    if (!pc.manual) {
+      const key = from + '|' + to;
+      if (!pc.facts[key]) {
+        pc.facts[key] = 'loading';
+        papi('facts', { from, to }).then((r) => { pc.facts[key] = r.items; renderTable(); }, () => { pc.facts[key] = []; });
+      }
+      if (Array.isArray(pc.facts[key])) rows.push(...pc.facts[key].map((f) => ({ ...f, state: 'fact', fid: f.id, id: null })));
+      for (const d of D.days) if (d.date >= from && d.date <= to) for (const s of d.segs) if (s.source === 'life')
+        rows.push({ date: d.date, title: d.date === D.today ? 'Жизнь: остаток лимита дня' : 'Жизнь: лимит дня', article: LIFE_RU, rub: s.rub, direction: 'out', state: 'plan', life: true });
     }
   }
-  if (!jobs.length) return;
-  btn.disabled = true;
-  try { for (const j of jobs) await j(); haptic(); await loadRecon(); }
-  catch (e) { btn.disabled = false; alert(e.message); }
-}
-function openReconRange(r) {
-  const f = $('periodForm');
-  f.from.value = r.from; f.to.value = r.to;
-  f.dataset.target = 'recon'; open('periodSheet');
-}
-// шторка «Свой период» общая: для сверки — интервал остатков
-$('periodForm').addEventListener('submit', (e) => {
-  const f = e.target;
-  if (f.dataset.target !== 'recon') return;
-  e.preventDefault();
-  f.dataset.target = '';
-  if (f.to.value < f.from.value) return;
-  Object.assign(bstate.recon, { mode: 'range', from: f.from.value, to: f.to.value });
-  close('periodSheet'); loadRecon();
-});
-document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => { $('periodForm').dataset.target = ''; }, true));
-
-function openTransfer(r) {
-  const f = $('trForm');
-  f.reset(); accOptions(f.from, 'salary_bank'); accOptions(f.to, 'kaspi_2956');
-  const today = iso(new Date());
-  f.date.value = today >= r.from && today <= r.to ? today : r.from;
-  trLabels(); open('trSheet');
-}
-function trLabels() {
-  const f = $('trForm'), a = accById(f.from.value), b = accById(f.to.value);
-  $('trSentL').textContent = `Отправлено, ${SYM[a.currency]}`;
-  $('trRecvL').textContent = `Пришло, ${SYM[b.currency]}`;
-  f.received.placeholder = a.currency === b.currency ? 'как отправлено' : '';
-}
-['from', 'to'].forEach((k) => $('trForm')[k].addEventListener('change', trLabels));
-$('trForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = e.target, btn = f.querySelector('.btn'), sent = parseAmount(f.sent.value);
-  const received = f.received.value.trim() ? parseAmount(f.received.value) : null;
-  if (f.from.value === f.to.value) { $('trHint').textContent = 'Откуда и куда — разные счета.'; return; }
-  if (!(sent > 0)) { $('trHint').textContent = 'Укажи, сколько отправлено.'; return; }
-  btn.disabled = true;
-  try {
-    await bapi('transfer_add', { from: f.from.value, to: f.to.value, sent, received, date: f.date.value, key: 'app|tr|' + uid() });
-    close('trSheet'); haptic(); await loadRecon();
-  } catch (err) { $('trHint').textContent = err.message; }
-  btn.disabled = false;
-});
-
-// ---------- Регулярные платежи + настройки ----------
-async function loadRecs() {
-  const box = $('secRec');
-  try {
-    await needSettings();
-    bstate.recs = await bapi('recurring_list', { all: true });
-    renderRecs();
-  } catch (e) { errBox(box, e); }
-}
-function renderRecs() {
-  const box = $('secRec'), L = bstate.recs, st = bstate.settings.settings;
-  const act_ = L.items.filter((i) => i.active), off = L.items.filter((i) => !i.active);
-  const row = (i) => el('button', { class: 'item' + (i.active ? '' : ' out'), onclick: () => openRec(i) },
-    el('span', { class: 'm' }, el('b', {}, i.name),
-      el('small', {}, `${PERIOD_RU[i.period]}${i.period === 'monthly' ? `, ${i.due_day}-го` : ''} · след. ${short(i.next_date)}` + (i.active ? '' : ' · выключен'))),
-    el('span', { class: 'r' }, money(i.amount, i.currency),
-      el('small', {}, `в копилке ${n(i.accumulated)}${i.progress != null ? ` · ${Math.round(i.progress * 100)}%` : ''}`)));
-  const num = (k) => el('input', { type: 'text', inputmode: 'decimal', name: k, value: st[k] ?? '', placeholder: '—' });
+  rows = rows.filter((r) => pc.flow === 'all' || r.direction === pc.flow)
+    .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (b.manual ? 1 : 0) - (a.manual ? 1 : 0));
+  const days = D.days.filter((d) => d.date >= from && d.date <= to);
+  const sumIn = over ? rows.filter((r) => r.direction === 'in').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.in_rub, 0);
+  const sumOut = over ? rows.filter((r) => r.direction === 'out').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.out_rub, 0);
+  const endBal = !over && days.length ? days[days.length - 1].balance_end : null;
+  const title = over ? 'Просроченные за всё время' : !pc.sel ? `${MONTHS[pd(D.from).getMonth()]} целиком`
+    : from === to ? dayTitle(from, D.today) : `${short(from)} — ${short(to)}`;
+  const seg = el('div', { class: 'seg seg3 pc-flow', role: 'group', 'aria-label': 'Тип' }, ...[['all', 'Все'], ['in', 'Приходы'], ['out', 'Расходы']].map(([k, v]) =>
+    el('button', { type: 'button', 'aria-pressed': String(pc.flow === k), onclick: () => { pc.flow = k; renderTable(); } }, v)));
+  const row = (r) => {
+    const c = r.manual ? artColor(r.article || r.title) : r.life ? GREY : COLORS[r.category];
+    const meta = [wide ? null : dm(r.date), r.manual ? STATE_RU[r.state] : r.life ? 'план · из лимита' : r.cash ? 'наличные' : 'выписка', r.comment || null].filter(Boolean).join(' · ');
+    return el('div', { class: 'pc-row' + (r.manual ? '' : ' ro'), oncontextmenu: r.manual ? (e) => opMenu(e, r) : null },
+      r.manual ? el('button', { class: 'pc-check' + (r.confirmed ? ' on' : ''), type: 'button', 'aria-label': r.confirmed ? 'Снять подтверждение' : 'Подтвердить',
+          onclick: () => toggleConfirm(r) }, r.confirmed ? '✓' : '')
+        : el('span', { class: 'pc-check dot', style: `--c:${c}` }),
+      wide ? el('span', { class: 'pc-date' + (r.state === 'overdue' ? ' st-bad' : '') }, dm(r.date) + '.' + r.date.slice(0, 4)) : null,
+      el(r.manual ? 'button' : 'span', { class: 'pc-main', type: r.manual ? 'button' : null, onclick: r.manual ? () => openOp(r) : null },
+        el('b', {}, r.title), el('small', { class: r.state === 'overdue' ? 'st-bad' : '' }, meta)),
+      r.article ? el('span', { class: 'pc-chip', style: `--c:${c}` }, r.article) : (wide ? el('span', {}) : null),
+      el('span', { class: 'pc-amt' + (r.direction === 'in' ? ' in' : '') }, (r.direction === 'in' ? '+' : '') + n(r.rub) + ' ₽'),
+      wide ? (r.manual ? el('span', { class: 'pc-handle', title: 'Перетащи на день графика', 'aria-hidden': 'true', onpointerdown: (e) => startOpDrag(e, r) }, '⠿') : el('span', {})) : null);
+  };
+  const nOver = D.overdue.length;
   box.replaceChildren(...[
-    card(el('div', { class: 'row-between' }, el('b', {}, 'Регулярные платежи'),
-        el('button', { class: 'link', onclick: () => openRec(null) }, '＋ Платёж')),
-      el('div', { class: 'hint' }, `В среднем в копилки ≈ ${money(L.weekly_estimate_rub)} в неделю`)),
-    act_.length ? el('div', { class: 'list' }, ...act_.map(row)) : el('div', { class: 'empty' }, 'Платежей нет.'),
-    off.length ? el('div', { class: 'list' }, ...off.map(row)) : null,
-    card(el('b', {}, 'Настройки'),
-      el('form', { id: 'setForm', class: 'rows', onsubmit: saveSettings },
-        el('label', { class: 'field' }, 'Недельная зарплата, ₽ (план и цель подушки)', num('weekly_salary_rub')),
-        el('label', { class: 'field' }, 'Лимит на жизнь в пятую пятницу, ₽', num('min_life_limit_rub')),
-        el('label', { class: 'field' }, 'Накопления в обычную неделю, ₽', num('savings_weekly_rub')),
-        el('label', { class: 'field' }, 'Сверка сходится, если разница до, ₽', num('reconcile_tolerance_rub')),
-        el('div', { class: 'hint', id: 'setHint' }),
-        el('button', { class: 'btn', type: 'submit' }, 'Сохранить настройки')))].filter(Boolean));
+    el('div', { class: 'row-between', style: 'flex-wrap:wrap;align-items:flex-start' },
+      el('div', {}, el('b', { style: 'font-size:17px' }, title),
+        el('div', { class: 'hint' }, el('span', { style: 'color:var(--good)' }, `приход +${n(sumIn)} ₽`), ` · расход ${n(sumOut)} ₽`,
+          endBal != null ? ` · остаток на конец ${sg(endBal)} ₽` : '')),
+      !over && pc.sel ? el('button', { class: 'link', style: 'padding:0', onclick: () => { pc.sel = null; paintSel(); renderTable(); } }, 'Весь месяц') : null),
+    el('div', { class: 'pc-filters' }, seg,
+      el('label', { class: 'pc-tgl' }, el('input', { type: 'checkbox', checked: pc.manual, onchange: (e) => { pc.manual = e.target.checked; renderTable(); } }), 'Только ручные'),
+      el('button', { class: 'pc-over' + (over ? ' on' : ''), type: 'button', disabled: !nOver && !over,
+        onclick: () => { pc.scope = over ? 'period' : 'overdue'; renderTable(); } }, over ? 'К выделенному' : `Просроченные · ${nOver}`)),
+    over ? el('div', { class: 'hint' }, 'Дата прошла, а подтверждения нет. Поставь галку и выбери день оплаты — операция встанет в факт. Или перенеси вперёд: открой и поменяй дату.') : null,
+    rows.length ? el('div', { class: 'pc-rows' }, ...rows.map(row))
+      : el('div', { class: 'empty' }, over ? 'Просроченных нет.' : !pc.manual && pc.facts[from + '|' + to] === 'loading' ? 'Загружаю…'
+        : pc.manual ? 'Ручных операций в выделенных днях нет. «＋ Операция» — запланировать доход или расход.' : 'Операций нет.'),
+  ].filter(Boolean));
 }
-async function saveSettings(e) {
-  e.preventDefault();
-  const f = e.target, body = {};
-  for (const k of ['weekly_salary_rub', 'min_life_limit_rub', 'savings_weekly_rub', 'reconcile_tolerance_rub']) {
-    const raw = f[k].value.trim();
-    body[k] = raw === '' ? null : parseAmount(raw);
-    if (raw !== '' && !Number.isFinite(body[k])) { $('setHint').textContent = 'Не понял число.'; return; }
-  }
-  try { bstate.settings = await bapi('settings_set', body); haptic(); $('setHint').textContent = 'Сохранено.'; }
-  catch (err) { $('setHint').textContent = err.message; }
+const LIFE_RU = 'Жизнь';
+
+function toggleConfirm(o) {
+  if (o.confirmed) { papi('op_unconfirm', { id: o.id }).then(() => loadCal(true), (e) => toast(e.message)); return; }
+  openConfirm(o);
 }
 
-let recEditing = null;
-function openRec(i) {
-  recEditing = i;
-  const f = $('recForm');
+// ---------- меню операции (правый клик) ----------
+function opMenu(e, o) {
+  e.preventDefault(); e.stopPropagation();
+  const m = $('pcMenu'), item = (label, fn, cls) => el('button', { type: 'button', class: cls || '', onclick: () => { m.classList.remove('open'); fn(); } }, label);
+  m.replaceChildren(
+    item(o.confirmed ? 'Снять подтверждение' : 'Подтвердить…', () => toggleConfirm(o)),
+    item('Открыть', () => openOp(o)),
+    item('Копировать', () => openOp(o, { copy: true })),
+    o.confirmed ? null : item('Разбить на части', () => openOp(o, { split: true })),
+    item('Удалить', () => papi('op_delete', { id: o.id }).then(() => loadCal(true), (er) => toast(er.message)), 'danger'));
+  m.classList.add('open');
+  m.style.left = Math.min(e.clientX, window.innerWidth - 220) + 'px';
+  m.style.top = Math.min(e.clientY, window.innerHeight - 230) + 'px';
+}
+document.addEventListener('click', () => $('pcMenu').classList.remove('open'));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('pcMenu').classList.remove('open'); });
+
+// ---------- шторка операции: новая / правка / копия / разбивка ----------
+let opEd = null;
+const addStep = (isoDate, step, k) => {
+  const d = pd(isoDate);
+  if (step !== 'month') return iso(addDays(d, (step === '2w' ? 14 : 7) * k));
+  const t = new Date(d.getFullYear(), d.getMonth() + k, 1), last = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  t.setDate(Math.min(d.getDate(), last)); return iso(t);                    // 31.01 → 28.02: день прилипает к концу месяца
+};
+function openOp(o, mode) {
+  const f = $('opForm'), D = pc.data, copy = !!(mode && mode.copy);
+  opEd = { op: copy ? null : o, dir: o ? o.direction : 'out', split: false };
   f.reset();
-  $('recTitle').textContent = i ? i.name : 'Новый платёж';
-  f.name.value = i ? i.name : ''; f.amount.value = i ? i.amount : ''; f.currency.value = i ? i.currency : 'RUB';
-  f.due_day.value = i && i.due_day ? i.due_day : ''; f.next_date.value = i ? i.next_date : '';
-  f.note.value = i && i.note ? i.note : ''; f.active.checked = i ? i.active : true;
-  $('recActiveRow').hidden = !i; $('recDel').hidden = !i; $('recDel').dataset.confirm = ''; $('recDel').textContent = 'Удалить';
-  setRecPeriod(i ? i.period : 'monthly');
-  $('recHint').textContent = ''; open('recSheet');
+  $('opTitle').textContent = copy ? 'Копия операции' : o ? 'Операция' : 'Новая операция';
+  f.title.value = o ? o.title : ''; f.amount.value = o ? String(o.rub).replace('.', ',') : '';
+  f.article.value = o ? o.article : ''; f.comment.value = o && o.comment ? o.comment : '';
+  const base = o ? o.date : pc.sel ? pc.sel[0] : D.today;
+  f.date.value = copy ? addStep(o.date, 'month', 1) : base;
+  f.confirmed.checked = o && !copy ? o.confirmed : false;
+  $('opArticles').replaceChildren(...D.articles.map((a) => el('option', { value: a })));
+  $('opActions').hidden = !o || copy; $('opDel').dataset.confirm = ''; $('opDel').textContent = 'Удалить';
+  $('opHint').textContent = '';
+  opDirRender(); setSplit(!!(mode && mode.split));
+  open('opSheet'); if (!o) setTimeout(() => f.title.focus(), 150);
 }
-function setRecPeriod(p) {
-  $('recForm').dataset.period = p;
-  document.querySelectorAll('#recPeriod [data-period]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.period === p)));
-  $('recDueRow').hidden = p !== 'monthly';
-  $('recNextRow').querySelector('input').required = p !== 'monthly';
+function opDirRender() {
+  document.querySelectorAll('#opDir [data-dir]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.dir === opEd.dir)));
 }
-document.querySelectorAll('#recPeriod [data-period]').forEach((b) => b.addEventListener('click', () => setRecPeriod(b.dataset.period)));
-$('recForm').addEventListener('submit', async (e) => {
+document.querySelectorAll('#opDir [data-dir]').forEach((b) => b.addEventListener('click', () => { opEd.dir = b.dataset.dir; opDirRender(); }));
+function setSplit(on) {
+  const f = $('opForm');
+  if (on && f.confirmed.checked) { $('opHint').textContent = 'Разбить можно только неподтверждённую операцию.'; on = false; }
+  opEd.split = on; $('opSplit').hidden = !on; $('opSplitOn').hidden = on;
+  if (on) fillParts();
+}
+function fillParts() {
+  const f = $('opForm'), cnt = Math.max(2, Math.min(24, Number(f.parts.value) || 2)), total = Math.round((parseAmount(f.amount.value) || 0) * 100);
+  const each = Math.floor(total / cnt);
+  $('opParts').replaceChildren(...Array.from({ length: cnt }, (_, i) => el('div', { class: 'grid2' },
+    el('input', { type: 'text', inputmode: 'decimal', 'aria-label': `Часть ${i + 1}: сумма`, 'data-part': 'amount',
+      value: total ? String((i === cnt - 1 ? total - each * (cnt - 1) : each) / 100).replace('.', ',') : '' }),
+    el('input', { type: 'date', 'aria-label': `Часть ${i + 1}: дата`, 'data-part': 'date', value: f.date.value ? addStep(f.date.value, f.step.value, i) : '' }))));
+}
+$('opSplitOn').addEventListener('click', () => setSplit(true));
+$('opSplitOff').addEventListener('click', () => setSplit(false));
+['parts', 'step', 'amount', 'date'].forEach((k) => $('opForm')[k].addEventListener('change', () => { if (opEd && opEd.split) fillParts(); }));
+$('opForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const f = e.target, btn = f.querySelector('.btn'), p = f.dataset.period, i = recEditing;
-  const body = { name: f.name.value.trim(), amount: parseAmount(f.amount.value), currency: f.currency.value, period: p,
-    note: f.note.value.trim() || null };
-  if (!body.name) { $('recHint').textContent = 'Укажи название.'; return; }
-  if (!(body.amount > 0)) { $('recHint').textContent = 'Укажи сумму.'; return; }
-  if (p === 'monthly') {
-    body.due_day = Number(f.due_day.value);
-    if (!(body.due_day >= 1 && body.due_day <= 31)) { $('recHint').textContent = 'Число месяца — от 1 до 31.'; return; }
-    if (f.next_date.value && (!i || f.next_date.value !== i.next_date)) body.next_date = f.next_date.value;
-  } else {
-    if (!f.next_date.value) { $('recHint').textContent = 'Укажи ближайшую дату.'; return; }
-    body.next_date = f.next_date.value;
+  const f = e.target, btn = f.querySelector('.btn'), hint = $('opHint'), o = opEd.op, today = pc.data.today;
+  const body = { direction: opEd.dir, title: f.title.value.trim(), amount: parseAmount(f.amount.value), date: f.date.value,
+    article: f.article.value.trim(), comment: f.comment.value.trim() };
+  const conf = f.confirmed.checked;
+  if (!body.title) { hint.textContent = 'Укажи назначение.'; return; }
+  if (!(body.amount > 0)) { hint.textContent = 'Укажи сумму: например 44000 или 44к.'; return; }
+  if (!body.date) { hint.textContent = 'Укажи дату.'; return; }
+  if (conf && body.date > today) { hint.textContent = 'Подтверждённая операция не может быть в будущем — поправь дату или сними галку.'; return; }
+  let parts = null;
+  if (opEd.split) {
+    parts = [...$('opParts').children].map((r) => ({ amount: parseAmount(r.querySelector('[data-part=amount]').value), date: r.querySelector('[data-part=date]').value }));
+    if (parts.some((p) => !(p.amount > 0) || !p.date)) { hint.textContent = 'У каждой части нужны сумма и дата.'; return; }
+    const sum = parts.reduce((t, p) => t + Math.round(p.amount * 100), 0);
+    if (sum !== Math.round(body.amount * 100)) { hint.textContent = `Части в сумме дают ${n(sum / 100)} ₽, а операция — ${n(body.amount)} ₽.`; return; }
+    if (conf) { hint.textContent = 'Разбить можно только неподтверждённую операцию.'; return; }
   }
   btn.disabled = true;
   try {
-    if (i) await bapi('recurring_update', { id: i.id, ...body, active: f.active.checked });
-    else await bapi('recurring_add', { ...body, key: 'app|rec|' + uid() });
-    close('recSheet'); haptic(); await loadRecs();
-  } catch (err) { $('recHint').textContent = err.message; }
+    let id;
+    if (!o) id = (await papi('op_add', { ...body, confirmed: conf && !parts, key: 'app|op|' + uid() })).id;
+    else {
+      id = o.id;
+      if (o.confirmed && !conf) await papi('op_unconfirm', { id });
+      if (!o.confirmed && conf) { const { date, ...rest } = body; await papi('op_update', { id, ...rest }); await papi('op_confirm', { id, date }); }
+      else await papi('op_update', { id, ...body });
+    }
+    if (parts) await papi('op_split', { id, parts });
+    close('opSheet'); haptic(); await loadCal(true);
+  } catch (err) { hint.textContent = err.message; }
   btn.disabled = false;
 });
-$('recDel').addEventListener('click', async () => {
-  const b = $('recDel');
-  if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Точно удалить? Нажми ещё раз'; return; }
-  b.disabled = true;
-  try {
-    const r = await bapi('recurring_delete', { id: recEditing.id });
-    close('recSheet'); if (r.result === 'deactivated') alert('У платежа есть история копилки — он выключен, а не удалён.');
-    await loadRecs();
-  } catch (err) { $('recHint').textContent = err.message; }
-  b.disabled = false;
+$('opCopy').addEventListener('click', () => openOp(opEd.op, { copy: true }));
+$('opDel').addEventListener('click', async () => {
+  const b = $('opDel');
+  if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Точно? Ещё раз'; return; }
+  try { await papi('op_delete', { id: opEd.op.id }); close('opSheet'); await loadCal(true); } catch (err) { $('opHint').textContent = err.message; }
 });
+
+// «Подтверждён» → на какую дату поставить
+let confOp = null;
+function openConfirm(o) {
+  const f = $('confForm'), today = pc.data.today;
+  confOp = o;
+  $('confWhat').textContent = `${o.title} · ${o.direction === 'in' ? '+' : '−'}${n(o.rub)} ₽ · план ${short(o.date)}`;
+  f.date.max = today; f.date.value = o.date < today ? o.date : today;
+  $('confHint').textContent = ''; open('confSheet');
+}
+$('confForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('.btn');
+  if (!f.date.value || f.date.value > pc.data.today) { $('confHint').textContent = 'Дата — сегодня или раньше.'; return; }
+  btn.disabled = true;
+  try { await papi('op_confirm', { id: confOp.id, date: f.date.value }); close('confSheet'); haptic(); await loadCal(true); }
+  catch (err) { $('confHint').textContent = err.message; }
+  btn.disabled = false;
+});
+
+// начальный остаток
+function openAnchor() {
+  const f = $('anchorForm'), a = pc.data.anchor;
+  f.amount.value = a ? String(a.rub).replace('.', ',') : ''; f.date.value = a ? a.date : pc.data.today;
+  $('anchorHint').textContent = ''; open('anchorSheet'); setTimeout(() => f.amount.focus(), 150);
+}
+$('anchorForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('.btn'), raw = f.amount.value.trim();
+  const v = parseAmount(raw.replace(/^[-−]/, '')) * (/^[-−]/.test(raw) ? -1 : 1);
+  if (!Number.isFinite(v)) { $('anchorHint').textContent = 'Укажи сумму: например 58974.'; return; }
+  if (!f.date.value) { $('anchorHint').textContent = 'Укажи дату.'; return; }
+  btn.disabled = true;
+  try { await papi('anchor_set', { amount: v, date: f.date.value }); close('anchorSheet'); haptic(); await loadCal(true); }
+  catch (err) { $('anchorHint').textContent = err.message; }
+  btn.disabled = false;
+});
+
+async function addCashFromCal() {
+  if (!data) await reload();
+  if (data) $('addCash').click();
+}
+wideMq.addEventListener('change', () => { if (bstate.section === 'cal' && pc.data) { pc.win = null; renderCal(); } });
 
 showSection(bstate.section);
 </script>

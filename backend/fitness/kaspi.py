@@ -134,20 +134,7 @@ def budget_status(today=None):
             nxt = cur.fetchone()
             if nxt:
                 row, upcoming = nxt, True
-        # нет ручного лимита на сегодня, а зарплата недели записана → расчётный лимит недели Пт–Чт
-        # (зарплата − резерв − накопления, budget.py). Ручной из шторки по-прежнему побеждает.
         source = "manual"
-        if not (row and row[1] <= today <= row[2]):
-            from . import budget                  # budget импортирует kaspi — тут лениво
-            try:
-                with transaction.atomic():        # сбой (нет таблиц budget_*) не ломает остальной запрос
-                    ws = budget.week_start_of(today)
-                    auto = budget.auto_limit(ws)
-            except Exception as e:
-                log.warning("kaspi: auto limit failed: %s", e)
-                auto = None
-            if auto is not None:
-                row, upcoming, source = (None, ws, ws + timedelta(days=6), auto), False, "auto"
         cur.execute(f"""SELECT COALESCE(sum(e.amount_rub), 0) {_FROM}
                          WHERE e.kind = ANY(%s) AND e.op_date = %s
                            AND NOT COALESCE(e.exclude_budget, r.exclude_budget, false)""", [SPEND_KINDS, today])
