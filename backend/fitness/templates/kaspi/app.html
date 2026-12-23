@@ -1271,12 +1271,12 @@ function toggleConfirm(o) {
 function opMenu(e, o) {
   e.preventDefault(); e.stopPropagation();
   const m = $('pcMenu'), item = (label, fn, cls) => el('button', { type: 'button', class: cls || '', onclick: () => { m.classList.remove('open'); fn(); } }, label);
-  m.replaceChildren(
+  m.replaceChildren(...[
     item(o.confirmed ? 'Снять подтверждение' : 'Подтвердить…', () => toggleConfirm(o)),
     item('Открыть', () => openOp(o)),
     item('Копировать', () => openOp(o, { copy: true })),
     o.confirmed ? null : item('Разбить на части', () => openOp(o, { split: true })),
-    item('Удалить', () => papi('op_delete', { id: o.id }).then(() => loadCal(true), (er) => toast(er.message)), 'danger'));
+    item('Удалить', () => papi('op_delete', { id: o.id }).then(() => loadCal(true), (er) => toast(er.message)), 'danger')].filter(Boolean));
   m.classList.add('open');
   m.style.left = Math.min(e.clientX, window.innerWidth - 220) + 'px';
   m.style.top = Math.min(e.clientY, window.innerHeight - 230) + 'px';
@@ -1304,7 +1304,7 @@ function openOp(o, mode) {
   f.title.value = o ? o.title : ''; f.amount.value = o ? fin(o.rub) : '';
   f.article.value = o ? o.article : ''; f.comment.value = o && o.comment ? o.comment : '';
   const base = o ? o.date : mode && mode.date ? mode.date : pc.sel ? pc.sel[0] : D.today;
-  f.date.value = copy ? addStep(o.date, 'month', 1) : base;
+  f.date.value = copy ? addStep(o.date, 'week', 1) : base;
   f.confirmed.checked = o && !copy ? o.confirmed : !!(mode && mode.date && mode.date < D.today);   // задним числом — сразу факт
   $('opArticles').replaceChildren(...D.articles.map((a) => el('option', { value: a })));
   $('opActions').hidden = !o || copy; $('opDel').dataset.confirm = ''; $('opDel').textContent = 'Удалить';
@@ -1364,7 +1364,12 @@ $('opForm').addEventListener('submit', async (e) => {
       else await papi('op_update', { id, ...body });
     }
     if (parts) await papi('op_split', { id, parts });
-    close('opSheet'); haptic(); await loadCal(true);
+    close('opSheet'); haptic();
+    // операция вне показанного месяца — переходим туда, иначе кажется, что ничего не добавилось
+    const D = pc.data, shown = parts ? parts[0].date : body.date;
+    if (shown < D.from || shown > D.to) { pc.month = shown.slice(0, 7); await loadCal(); pc.sel = [shown, shown]; paintSel(); renderTable(); }
+    else await loadCal(true);
+    toast(`${o ? 'Сохранено' : 'Добавлено'}: ${body.title} · ${short(shown)}` + (parts ? ` и ещё ${parts.length - 1}` : ''));
   } catch (err) { hint.textContent = err.message; }
   btn.disabled = false;
 });
