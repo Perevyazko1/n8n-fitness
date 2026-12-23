@@ -939,7 +939,9 @@ const artColor = (name) => {
 };
 const segColor = (s) => s.source === 'kaspi' ? COLORS[s.category] : s.source === 'life' ? GREY : artColor(s.article || s.title);
 const sg = (v) => (Number(v) < 0 ? '−' : '') + n(v);
-const kk = (v) => { const a = Math.abs(v); return a >= 1000 ? (a / 1000).toFixed(a >= 10000 ? 0 : 1).replace('.', ',').replace(',0', '') + 'к' : n(a); };
+// сумма для поля ввода: «35 000», «100,5» — parseAmount читает её обратно
+const fin = (v) => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace(/\s/g, ' ');
+const finBlur = (e) => { const v = parseAmount(e.target.value); if (Number.isFinite(v)) e.target.value = fin(v); };
 const dm = (s) => { const d = pd(s); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const STATE_RU = { fact: 'факт', plan: 'план', overdue: 'просрочено' };
 const wideMq = window.matchMedia('(min-width: 900px)');
@@ -1084,8 +1086,8 @@ function chartCard(md, wide) {
           onclick: (e) => { e.stopPropagation(); if (selDrag && selDrag.moved) return; openOp(null, { dir, date: d.date }); } })) : []),
       el('div', { class: 'pc-up', style: `bottom:${AX + H - zero}px` }, ...ups.map(segEl)),
       el('div', { class: 'pc-down', style: `top:${zero}px` }, ...downs.map(segEl)),
-      d.in_rub ? el('em', { class: 'in', style: `bottom:${AX + H - zero + upH + 2}px` }, '+' + kk(d.in_rub)) : null,
-      manualOut && (wide || vis.length <= 14) ? el('em', { style: `top:${zero + downH + 2}px` }, '−' + kk(d.out_rub)) : null,
+      d.in_rub ? el('em', { class: 'in', style: `bottom:${AX + H - zero + upH + 2}px` }, '+' + n(d.in_rub)) : null,
+      manualOut && (wide || vis.length <= 14) ? el('em', { style: `top:${zero + downH + 2}px` }, '−' + n(d.out_rub)) : null,
       el('span', { class: 'pc-ax' }, el('b', {}, date.getDate()), WD[wd]));
   });
   // линия остатка: сплошная до сегодня, пунктир — прогноз
@@ -1104,7 +1106,7 @@ function chartCard(md, wide) {
     onclick: () => { pc.sel = pc.sel && pc.sel[0] === w.start && pc.sel[1] === w.end ? null : [w.start, w.end]; pc.scope = 'period'; paintSel(); renderTable(); } },
     el('b', {}, `${pd(w.start).getDate()}–${short(w.end)}`),
     wide && cnt >= 4 ? el('span', { class: 'hint' }, w.balance_start != null ? `на начало ${sg(w.balance_start)}` : 'остатка нет') : null,
-    cnt >= 4 ? el('span', {}, el('span', { style: 'color:var(--good)' }, '+' + kk(w.in_rub)), ' · −' + kk(w.out_rub)) : null,
+    cnt >= 4 ? el('span', {}, el('span', { style: 'color:var(--good)' }, '+' + n(w.in_rub)), ' · −' + n(w.out_rub)) : null,
     cnt >= 4 && w.balance_end != null ? el('span', { style: `font-weight:700;${w.balance_end < 0 ? 'color:var(--bad)' : ''}` }, (wide ? 'осталось ' : 'ост. ') + sg(w.balance_end)) : null)));
   const legend = el('div', { class: 'pc-legend' },
     el('span', {}, el('i', { class: 'pc-seg', style: `--c:${GREY}` }), 'Факт'),
@@ -1299,7 +1301,7 @@ function openOp(o, mode) {
   opEd = { op: copy ? null : o, dir: o ? o.direction : (mode && mode.dir) || 'out', split: false };
   f.reset();
   $('opTitle').textContent = copy ? 'Копия операции' : o ? 'Операция' : mode && mode.dir ? `Новый ${mode.date >= D.today ? 'плановый ' : ''}${mode.dir === 'in' ? 'приход' : 'расход'}` : 'Новая операция';
-  f.title.value = o ? o.title : ''; f.amount.value = o ? String(o.rub).replace('.', ',') : '';
+  f.title.value = o ? o.title : ''; f.amount.value = o ? fin(o.rub) : '';
   f.article.value = o ? o.article : ''; f.comment.value = o && o.comment ? o.comment : '';
   const base = o ? o.date : mode && mode.date ? mode.date : pc.sel ? pc.sel[0] : D.today;
   f.date.value = copy ? addStep(o.date, 'month', 1) : base;
@@ -1325,9 +1327,11 @@ function fillParts() {
   const each = Math.floor(total / cnt);
   $('opParts').replaceChildren(...Array.from({ length: cnt }, (_, i) => el('div', { class: 'grid2' },
     el('input', { type: 'text', inputmode: 'decimal', 'aria-label': `Часть ${i + 1}: сумма`, 'data-part': 'amount',
-      value: total ? String((i === cnt - 1 ? total - each * (cnt - 1) : each) / 100).replace('.', ',') : '' }),
+      value: total ? fin((i === cnt - 1 ? total - each * (cnt - 1) : each) / 100) : '', onblur: finBlur }),
     el('input', { type: 'date', 'aria-label': `Часть ${i + 1}: дата`, 'data-part': 'date', value: f.date.value ? addStep(f.date.value, f.step.value, i) : '' }))));
 }
+$('opForm').amount.addEventListener('blur', finBlur);
+$('anchorForm').amount.addEventListener('blur', (e) => { if (!/^[-−]/.test(e.target.value.trim())) finBlur(e); });
 $('opSplitOn').addEventListener('click', () => setSplit(true));
 $('opSplitOff').addEventListener('click', () => setSplit(false));
 ['parts', 'step', 'amount', 'date'].forEach((k) => $('opForm')[k].addEventListener('change', () => { if (opEd && opEd.split) fillParts(); }));
@@ -1393,7 +1397,7 @@ $('confForm').addEventListener('submit', async (e) => {
 // начальный остаток
 function openAnchor() {
   const f = $('anchorForm'), a = pc.data.anchor;
-  f.amount.value = a ? String(a.rub).replace('.', ',') : ''; f.date.value = a ? a.date : pc.data.today;
+  f.amount.value = a ? fin(a.rub) : ''; f.date.value = a ? a.date : pc.data.today;
   $('anchorHint').textContent = ''; open('anchorSheet'); setTimeout(() => f.amount.focus(), 150);
 }
 $('anchorForm').addEventListener('submit', async (e) => {
