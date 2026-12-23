@@ -194,6 +194,16 @@
   .pc-col.we .pc-ax { color: var(--text); }
   .pc-col.today .pc-ax { color: var(--link); }
   .pc-col.sel .pc-ax { background: var(--accent); color: var(--accent-text); }
+  .pc-add { position: absolute; left: 0; right: 0; border: 0; padding: 0; background: none; cursor: pointer; z-index: 0;
+    display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; line-height: 1; }
+  .pc-add span { opacity: 0; width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+  .pc-add.in span { color: #fff; background: var(--good); } .pc-add.out span { color: #fff; background: var(--bad); }
+  .pc-add:hover span, .pc-add:focus-visible span { opacity: 1; }
+  .pc-add.in:hover { background: color-mix(in srgb, var(--good) 14%, transparent); }
+  .pc-add.out:hover { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+  body.pc-dragging .pc-add { pointer-events: none; }
+  .pc-col.fut .pc-seg:not(.op), .pc-col.fut .pc-up, .pc-col.fut .pc-down { pointer-events: none; }
+  .pc-col.fut .pc-seg.op { pointer-events: auto; }
   .pc-zero { position: absolute; left: 0; right: 0; height: 1px; background: var(--sep); pointer-events: none; }
   .pc-line { position: absolute; left: 0; right: 0; top: 0; pointer-events: none; z-index: 2; }
   .pc-line svg { display: block; width: 100%; height: 100%; overflow: visible; }
@@ -1060,7 +1070,7 @@ function chartCard(md, wide) {
     const downH = downs.reduce((t, s) => t + Math.max(2, Math.round(s.rub * pxF)), 0);
     const manualOut = downs.some((s) => s.source === 'manual');
     return el('div', { class: ['pc-col', wk % 2 ? 'alt' : '', wd === 5 ? 'fri' : '', d.date === D.today ? 'today' : '',
-        wd === 0 || wd === 6 ? 'we' : '', inSel(d.date) ? 'sel' : ''].join(' ').trim(), 'data-date': d.date, role: 'button', tabindex: '0',
+        wd === 0 || wd === 6 ? 'we' : '', inSel(d.date) ? 'sel' : '', wide && d.date >= D.today ? 'fut' : ''].join(' ').trim(), 'data-date': d.date, role: 'button', tabindex: '0',
         style: `height:${H + AX}px`,
         'aria-label': `${dayTitle(d.date, D.today)}: приход ${n(d.in_rub)} ₽, расход ${n(d.out_rub)} ₽` + (d.balance_end != null ? `, остаток ${sg(d.balance_end)} ₽` : ''),
         title: `${short(d.date)} · +${n(d.in_rub)} / −${n(d.out_rub)}` + (d.balance_end != null ? ` · остаток ${sg(d.balance_end)} ₽` : ''),
@@ -1068,6 +1078,11 @@ function chartCard(md, wide) {
         onmousedown: (e) => { if (wide && e.button === 0 && !e.shiftKey) selDrag = { a: d.date, moved: false }; },
         onmouseover: () => { if (selDrag && selDrag.a !== d.date) { selDrag.moved = true; pc.sel = [selDrag.a, d.date].sort(); paintSel(); } } },
       d.date === D.today ? el('span', { class: 'pc-today' }, 'Сегодня') : null,
+      // сегодня и дальше: клик выше нуля — новый приход на этот день, ниже — расход; выделение — по числу внизу или протяжкой
+      ...(wide && d.date >= D.today ? [['in', '+', `top:0;height:${zero}px`], ['out', '−', `top:${zero}px;height:${H - zero}px`]].map(([dir, sign, pos]) =>
+        el('button', { class: 'pc-add ' + dir, type: 'button', style: pos, tabindex: '-1',
+          'aria-label': `${dir === 'in' ? 'Новый приход' : 'Новый расход'} на ${short(d.date)}`,
+          onclick: (e) => { e.stopPropagation(); if (selDrag && selDrag.moved) return; openOp(null, { dir, date: d.date }); } }, el('span', {}, sign))) : []),
       el('div', { class: 'pc-up', style: `bottom:${AX + H - zero}px` }, ...ups.map(segEl)),
       el('div', { class: 'pc-down', style: `top:${zero}px` }, ...downs.map(segEl)),
       d.in_rub ? el('em', { class: 'in', style: `bottom:${AX + H - zero + upH + 2}px` }, '+' + kk(d.in_rub)) : null,
@@ -1106,7 +1121,7 @@ function chartCard(md, wide) {
     el('button', { class: 'pc-clear', id: 'pcClear', type: 'button', hidden: !pc.sel, onclick: clearSel }, '✕ Сбросить выделение'),
     winNav, strip,
     el('div', { class: 'pc-plot' }, el('div', { class: 'pc-cols' }, ...cols), el('div', { class: 'pc-zero', style: `top:${zero}px` }), line),
-    el('div', { class: 'hint' }, wide ? 'Клик по дню или неделе — список внизу (повторный клик или Esc — сброс), протяни по дням — диапазон. Операцию можно перетащить на другой день, правый клик — меню.'
+    el('div', { class: 'hint' }, wide ? 'До сегодня клик по дню выделяет его. С сегодня: клик выше нуля — новый приход, ниже — расход, выделение — по числу внизу. Клик по неделе или протяжка по дням — диапазон, Esc — сброс. Операцию можно перетащить на другой день, правый клик — меню.'
       : 'Тап по дню или неделе — список внизу. Тап по названию или статье — фильтр с итогом, ✎ — правка, копия, разбивка.'));
 }
 let selDrag = null, dragEnd = 0;
@@ -1282,12 +1297,12 @@ const addStep = (isoDate, step, k) => {
 };
 function openOp(o, mode) {
   const f = $('opForm'), D = pc.data, copy = !!(mode && mode.copy);
-  opEd = { op: copy ? null : o, dir: o ? o.direction : 'out', split: false };
+  opEd = { op: copy ? null : o, dir: o ? o.direction : (mode && mode.dir) || 'out', split: false };
   f.reset();
-  $('opTitle').textContent = copy ? 'Копия операции' : o ? 'Операция' : 'Новая операция';
+  $('opTitle').textContent = copy ? 'Копия операции' : o ? 'Операция' : mode && mode.dir ? (mode.dir === 'in' ? 'Новый плановый приход' : 'Новый плановый расход') : 'Новая операция';
   f.title.value = o ? o.title : ''; f.amount.value = o ? String(o.rub).replace('.', ',') : '';
   f.article.value = o ? o.article : ''; f.comment.value = o && o.comment ? o.comment : '';
-  const base = o ? o.date : pc.sel ? pc.sel[0] : D.today;
+  const base = o ? o.date : mode && mode.date ? mode.date : pc.sel ? pc.sel[0] : D.today;
   f.date.value = copy ? addStep(o.date, 'month', 1) : base;
   f.confirmed.checked = o && !copy ? o.confirmed : false;
   $('opArticles').replaceChildren(...D.articles.map((a) => el('option', { value: a })));
