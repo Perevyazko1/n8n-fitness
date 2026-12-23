@@ -924,7 +924,7 @@ $('cashForm').addEventListener('submit', async (e) => {
 
 // ================= платёжный календарь (backend/fitness/plan.py) =================
 // Слева от «Сегодня» — факт (выписка, наличные, подтверждённые ручные операции), справа — план
-// (ручные операции + «Жизнь» = дневной лимит). Просроченное на график не идёт — оно в таблице.
+// (только ручные операции). Просроченное на график не идёт — оно в таблице.
 const papi = (action, body) => api('plan/' + action, body || {});
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const haptic = () => tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred('success');
@@ -937,7 +937,7 @@ const artColor = (name) => {
   let h = 0; for (const ch of String(name).toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   return PALETTE[h % PALETTE.length];
 };
-const segColor = (s) => s.source === 'kaspi' ? COLORS[s.category] : s.source === 'life' ? GREY : artColor(s.article || s.title);
+const segColor = (s) => s.source === 'kaspi' ? COLORS[s.category] : artColor(s.article || s.title);
 const sg = (v) => (Number(v) < 0 ? '−' : '') + n(v);
 // сумма для поля ввода: «35 000», «100,5» — parseAmount читает её обратно
 const fin = (v) => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace(/\s/g, ' ');
@@ -1021,8 +1021,7 @@ function renderCal() {
       low && cur ? el('div', { class: 'hint' }, `Минимум до конца месяца: ${sg(low.balance_end)} ₽ · ${short(low.date)}`) : null,
     el('div', { class: 'row-between' },
       el('span', { class: 'hint' }, `Начальный остаток ${sg(a.rub)} ₽ на ${short(a.date)}`),
-      el('button', { class: 'link', style: 'padding:0', onclick: openAnchor }, 'Изменить')),
-    D.has_limit ? null : el('div', { class: 'hint' }, 'Лимит в «Тратах» не задан — расход «Жизнь» в прогноз не входит.'))
+      el('button', { class: 'link', style: 'padding:0', onclick: openAnchor }, 'Изменить')))
     : card(el('b', {}, 'Начальный остаток не задан'),
       el('div', { class: 'hint' }, 'Укажи, сколько денег всего на какую-то дату — от неё пойдёт линия остатка: доходы прибавляем, расходы отнимаем.'),
       el('button', { class: 'btn', onclick: openAnchor }, 'Задать начальный остаток'));
@@ -1198,8 +1197,6 @@ async function renderTable() {
         papi('facts', { from, to }).then((r) => { pc.facts[key] = r.items; renderTable(); }, () => { pc.facts[key] = []; });
       }
       if (Array.isArray(pc.facts[key])) rows.push(...pc.facts[key].map((f) => ({ ...f, state: 'fact', fid: f.id, id: null })));
-      for (const d of D.days) if (d.date >= from && d.date <= to) for (const s of d.segs) if (s.source === 'life')
-        rows.push({ date: d.date, title: d.date === D.today ? 'Жизнь: остаток лимита дня' : 'Жизнь: лимит дня', article: LIFE_RU, rub: s.rub, direction: 'out', state: 'plan', life: true });
     }
   }
   const F = pc.f;
@@ -1213,6 +1210,7 @@ async function renderTable() {
   const sumIn = byRows ? rows.filter((r) => r.direction === 'in').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.in_rub, 0);
   const sumOut = byRows ? rows.filter((r) => r.direction === 'out').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.out_rub, 0);
   const endBal = !byRows && days.length ? days[days.length - 1].balance_end : null;
+  const startBal = !byRows && days.length ? days[0].balance_start : null;
   const setF = (k, v) => { const same = k === 'title' ? F.title && F.title.key === v.key : F[k] === v; F[k] = same ? null : v; renderTable(); };
   const fchip = (label, k) => el('button', { class: 'pc-fchip', type: 'button', 'aria-label': `Снять фильтр: ${label}`, onclick: () => { F[k] = null; renderTable(); } }, label, el('span', { 'aria-hidden': 'true' }, ' ✕'));
   const fbar = filtered ? el('div', { class: 'pc-fbar' },
@@ -1225,8 +1223,8 @@ async function renderTable() {
   const seg = el('div', { class: 'seg seg3 pc-flow', role: 'group', 'aria-label': 'Тип' }, ...[['all', 'Все'], ['in', 'Приходы'], ['out', 'Расходы']].map(([k, v]) =>
     el('button', { type: 'button', 'aria-pressed': String(pc.flow === k), onclick: () => { pc.flow = k; renderTable(); } }, v)));
   const row = (r) => {
-    const c = r.manual ? artColor(r.article || r.title) : r.life ? GREY : COLORS[r.category];
-    const meta = [wide ? null : dm(r.date), r.manual ? STATE_RU[r.state] : r.life ? 'план · из лимита' : r.cash ? 'наличные' : 'выписка', r.comment || null].filter(Boolean).join(' · ');
+    const c = r.manual ? artColor(r.article || r.title) : COLORS[r.category];
+    const meta = [wide ? null : dm(r.date), r.manual ? STATE_RU[r.state] : r.cash ? 'наличные' : 'выписка', r.comment || null].filter(Boolean).join(' · ');
     return el('div', { class: 'pc-row' + (r.manual ? '' : ' ro'), oncontextmenu: r.manual ? (e) => opMenu(e, r) : null },
       r.manual ? el('button', { class: 'pc-check' + (r.confirmed ? ' on' : ''), type: 'button', 'aria-label': r.confirmed ? 'Снять подтверждение' : 'Подтвердить',
           onclick: () => toggleConfirm(r) }, r.confirmed ? '✓' : '')
@@ -1246,8 +1244,9 @@ async function renderTable() {
   box.replaceChildren(...[
     el('div', { class: 'row-between', style: 'flex-wrap:wrap;align-items:flex-start' },
       el('div', {}, el('b', { style: 'font-size:17px' }, title),
-        el('div', { class: 'hint' }, el('span', { style: 'color:var(--good)' }, `приход +${n(sumIn)} ₽`), ` · расход ${n(sumOut)} ₽`,
-          endBal != null ? ` · остаток на конец ${sg(endBal)} ₽` : '')),
+        el('div', { class: 'hint' }, startBal != null ? el('b', { style: 'color:var(--text)' }, `на начало ${sg(startBal)} ₽`) : null, startBal != null ? ' · ' : null,
+          el('span', { style: 'color:var(--good)' }, `приход +${n(sumIn)} ₽`), ` · расход ${n(sumOut)} ₽`,
+          endBal != null ? ' · ' : null, endBal != null ? el('b', { style: `color:${endBal < 0 ? 'var(--bad)' : 'var(--text)'}` }, `на конец ${sg(endBal)} ₽`) : null)),
       !over && pc.sel ? el('button', { class: 'link', style: 'padding:0', onclick: () => { pc.sel = null; paintSel(); renderTable(); } }, 'Весь месяц') : null),
     el('div', { class: 'pc-filters' }, seg,
       el('label', { class: 'pc-tgl' }, el('input', { type: 'checkbox', checked: pc.manual, onchange: (e) => { pc.manual = e.target.checked; renderTable(); } }), 'Только ручные'),
@@ -1260,7 +1259,6 @@ async function renderTable() {
         : filtered ? 'Под фильтр ничего не попало.' : pc.manual ? 'Ручных операций в выделенных днях нет. «＋ Операция» — запланировать доход или расход.' : 'Операций нет.'),
   ].filter(Boolean));
 }
-const LIFE_RU = 'Жизнь';
 
 function toggleConfirm(o) {
   if (o.confirmed) { papi('op_unconfirm', { id: o.id }).then(() => loadCal(true), (e) => toast(e.message)); return; }

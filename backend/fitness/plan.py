@@ -8,7 +8,8 @@ kaspi-pay: платёжный календарь — факт до сегодн�
 - Факт: траты kaspi_expenses (purchase + fx_diff, ВКЛЮЧАЯ «вне лимита» и наличные — это реальные деньги)
   и подтверждённые ручные операции. Подтверждённая ручная операция считается всегда, даже если тот же платёж
   есть в выписке: за дублями следит пользователь (его решение 23.12.2026).
-- План: неподтверждённые операции с датой >= сегодня + расход «Жизнь» = дневной лимит (life_plan).
+- План: только неподтверждённые ручные операции с датой >= сегодня. Автопрогноза трат «на жизнь» из лимита нет
+  (был, убран 23.12.2026: пользователь планирует еду и прочее своими плановыми операциями).
 - Просрочено: не подтверждено и дата < сегодня. На график и в остаток не идёт, ждёт в таблице: подтвердить
   на дату или перенести вперёд.
 - Остаток: kaspi_plan_anchor = деньги на НАЧАЛО дня anchor.date; дальше + приход − расход по дням.
@@ -26,7 +27,6 @@ from . import kaspi
 from .kaspi import CATEGORIES, KaspiError, SPEND_KINDS, today_vn
 
 FRIDAY = 4
-LIFE = "Жизнь"
 MAX_SPAN_DAYS = 1100          # от якоря до конца показанного месяца
 MAX_PARTS = 24
 
@@ -235,37 +235,6 @@ def anchor_set(b, user_id=None):
     return {"ok": True, "anchor": {"date": d.isoformat(), "rub": amount}}
 
 
-# ---------- «Жизнь»: дневной лимит как плановый расход ----------
-def life_plan(today, budget=None):
-    """→ функция day → ₽ планового расхода «Жизнь» (для day >= today). Лимита нет — всегда 0.
-
-    Идущий лимит: сегодня — остаток плана дня (как «сегодня можно» в виджете), дальше до конца периода —
-    «в день дальше»; после конца периода и для прошедшего/будущего лимита — лимит / дней периода.
-    """
-    budget = budget or kaspi.budget_status(today)
-    a = budget["active"]
-    if not a:
-        return lambda d: 0.0
-    start, end = date.fromisoformat(a["start"]), date.fromisoformat(a["end"])
-    limit, n = a["limit_rub"], len(a["days"])
-    flat = round(max(0.0, limit / n), 2)
-    by_day = {date.fromisoformat(x["date"]): x["rub"] for x in a["days"]}
-    if not (start <= today <= end):
-        spent_today = budget["today_spent_rub"]
-        return lambda d: round(max(0.0, flat - spent_today), 2) if d == today else flat
-    before = sum(v for d, v in by_day.items() if d < today)
-    left_days = (end - today).days + 1
-    plan_today = max(0.0, (limit - before) / left_days)
-    today_rest = round(max(0.0, plan_today - by_day.get(today, 0.0)), 2)
-    future = round(max(0.0, (limit - a["spent_rub"]) / (left_days - 1)), 2) if left_days > 1 else 0.0
-
-    def f(d):
-        if d == today:
-            return today_rest
-        return future if d <= end else flat
-    return f
-
-
 # ---------- календарь ----------
 def _month(v):
     try:
@@ -320,15 +289,6 @@ def calendar(b, user_id=None):
         segs.setdefault(r["date"], []).append({"dir": r["direction"], "rub": float(r["amount_rub"]), "state": st,
                                                "source": "manual", "id": r["id"], "title": r["title"],
                                                "article": r["article"]})
-    budget = kaspi.budget_status(today)
-    life = life_plan(today, budget)
-    d = max(today, calc_from)
-    while d <= ext_to:
-        v = life(d)
-        if v > 0:
-            segs.setdefault(d, []).append({"dir": "out", "rub": v, "state": "plan", "source": "life", "article": LIFE})
-        d += timedelta(days=1)
-
     days, bal, d = {}, None, calc_from
     while d <= ext_to:
         if anchor and d == anchor["date"]:
@@ -352,7 +312,7 @@ def calendar(b, user_id=None):
                       "out_rub": round(sum(x["out_rub"] for x in wd), 2)})
         ws += timedelta(days=7)
 
-    # остаток «сейчас»: на конец сегодня, но без ещё не потраченной «Жизни» и сегодняшнего плана
+    # остаток «сейчас»: на конец сегодня, но без сегодняшнего плана
     now = None
     if anchor and calc_from <= today <= ext_to and days[today]["balance_start"] is not None:
         t = days[today]
@@ -369,7 +329,6 @@ def calendar(b, user_id=None):
         "overdue": [_op_out(r, today) for r in overdue],
         "articles": articles,
         "category_labels": CATEGORIES,
-        "has_limit": bool(budget["active"]),
     }
 
 
