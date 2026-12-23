@@ -198,6 +198,8 @@
   .pc-line { position: absolute; left: 0; right: 0; top: 0; pointer-events: none; z-index: 2; }
   .pc-line svg { display: block; width: 100%; height: 100%; overflow: visible; }
   .pc-line polyline { stroke: var(--link); }
+  .pc-clear { align-self: flex-start; border: 0; min-height: 36px; padding: 0 12px; border-radius: 10px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    color: var(--accent-text); background: var(--accent); }
   .pc-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .pc-flow { min-width: 260px; }
   .pc-flow button { height: 36px; font-size: 13.5px; }
@@ -216,9 +218,18 @@
   .pc-check.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   .pc-check.dot { border: 0; cursor: default; }
   .pc-check.dot::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
-  .pc-date { flex: none; width: 92px; font-variant-numeric: tabular-nums; font-size: 14px; }
+  .pc-date { flex: none; width: 92px; font-variant-numeric: tabular-nums; font-size: 14px; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; min-height: 40px; }
+  .pc-date.on, .pc-main.on b { color: var(--link); font-weight: 700; }
+  .pc-date:hover, .pc-main:hover b { text-decoration: underline; }
   .pc-main { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; }
-  button.pc-main { cursor: pointer; }
+  button.pc-main { cursor: pointer; min-height: 40px; }
+  button.pc-chip { border: 0; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 600; text-align: left; min-height: 28px; }
+  .pc-chip.on { box-shadow: inset 3px 0 0 var(--c), 0 0 0 2px var(--c); }
+  .pc-edit { flex: none; width: 36px; height: 36px; border: 0; border-radius: 10px; background: var(--soft); cursor: pointer; font-size: 15px; }
+  span.pc-edit { background: none; }
+  .pc-fbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+  .pc-fbar b { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .pc-fchip { border: 0; min-height: 32px; padding: 0 10px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 13px; font-weight: 600; cursor: pointer; }
   .pc-main b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pc-main small { display: block; color: var(--hint); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pc-chip { flex: none; max-width: 38%; padding: 2px 9px; border-radius: 8px; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -939,7 +950,11 @@ function showSection(s) {
 }
 document.querySelectorAll('#sections button').forEach((b) => b.addEventListener('click', () => showSection(b.dataset.s)));
 
-const pc = { month: null, data: null, sel: null, flow: 'all', manual: true, scope: 'period', facts: {}, win: null };
+const pc = { month: null, data: null, sel: null, flow: 'all', manual: true, scope: 'period', facts: {}, win: null,
+  f: { date: null, title: null, article: null } };   // фильтры таблицы: клик по дате / названию / статье
+// «Grab* A-A58J…» и «Grab* A-A57P…» — один продавец: ключ названия — часть до «*»
+const titleKey = (t) => String(t || '').split('*')[0].trim().toLowerCase();
+const titleLabel = (t) => String(t || '').includes('*') ? String(t).split('*')[0].trim() : String(t || '');
 let toastT = null;
 function toast(msg) {
   const t = $('pcToast'); t.textContent = msg; t.classList.add('open');
@@ -1088,10 +1103,11 @@ function chartCard(md, wide) {
     el('button', { class: 'btn ghost small', 'aria-label': 'Неделей позже', disabled: pc.win + WIN >= md.length, onclick: () => { pc.win = Math.min(md.length - WIN, pc.win + 7); renderCal(); } }, '›'));
   return el('section', { class: 'card pc-chart' },
     el('div', { class: 'row-between', style: 'flex-wrap:wrap' }, el('b', {}, 'Платежи по дням'), legend),
+    el('button', { class: 'pc-clear', id: 'pcClear', type: 'button', hidden: !pc.sel, onclick: clearSel }, '✕ Сбросить выделение'),
     winNav, strip,
     el('div', { class: 'pc-plot' }, el('div', { class: 'pc-cols' }, ...cols), el('div', { class: 'pc-zero', style: `top:${zero}px` }), line),
-    el('div', { class: 'hint' }, wide ? 'Клик по дню или неделе — список внизу, протяни по дням — диапазон. Операцию можно перетащить на другой день, правый клик — меню.'
-      : 'Тап по дню или неделе — список внизу. Тап по строке — правка, копия, разбивка.'));
+    el('div', { class: 'hint' }, wide ? 'Клик по дню или неделе — список внизу (повторный клик или Esc — сброс), протяни по дням — диапазон. Операцию можно перетащить на другой день, правый клик — меню.'
+      : 'Тап по дню или неделе — список внизу. Тап по названию или статье — фильтр с итогом, ✎ — правка, копия, разбивка.'));
 }
 let selDrag = null, dragEnd = 0;
 function pickDay(date, shift) {
@@ -1100,7 +1116,9 @@ function pickDay(date, shift) {
   else pc.sel = pc.sel && pc.sel[0] === date && pc.sel[1] === date ? null : [date, date];
   pc.scope = 'period'; paintSel(); renderTable();
 }
+function clearSel() { pc.sel = null; pc.scope = 'period'; paintSel(); renderTable(); }
 function paintSel() {
+  const cb = $('pcClear'); if (cb) cb.hidden = !pc.sel;
   document.querySelectorAll('#secCal .pc-col').forEach((c) => c.classList.toggle('sel', !!inSel(c.dataset.date)));
   document.querySelectorAll('#secCal .pc-week').forEach((w) => {
     const x = pc.data.weeks.find((k) => k.start === w.dataset.week);
@@ -1168,12 +1186,24 @@ async function renderTable() {
         rows.push({ date: d.date, title: d.date === D.today ? 'Жизнь: остаток лимита дня' : 'Жизнь: лимит дня', article: LIFE_RU, rub: s.rub, direction: 'out', state: 'plan', life: true });
     }
   }
-  rows = rows.filter((r) => pc.flow === 'all' || r.direction === pc.flow)
+  const F = pc.f;
+  if (F.date && (over || F.date < from || F.date > to)) F.date = null;      // день вне выделения — фильтр по дате снимаем
+  const filtered = !!(F.date || F.title || F.article);
+  rows = rows.filter((r) => (pc.flow === 'all' || r.direction === pc.flow) && (!F.date || r.date === F.date)
+      && (!F.title || titleKey(r.title) === F.title.key) && (!F.article || (r.article || '') === F.article))
     .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (b.manual ? 1 : 0) - (a.manual ? 1 : 0));
   const days = D.days.filter((d) => d.date >= from && d.date <= to);
-  const sumIn = over ? rows.filter((r) => r.direction === 'in').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.in_rub, 0);
-  const sumOut = over ? rows.filter((r) => r.direction === 'out').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.out_rub, 0);
-  const endBal = !over && days.length ? days[days.length - 1].balance_end : null;
+  const byRows = over || filtered;                                           // с фильтром итог — по строкам списка
+  const sumIn = byRows ? rows.filter((r) => r.direction === 'in').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.in_rub, 0);
+  const sumOut = byRows ? rows.filter((r) => r.direction === 'out').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.out_rub, 0);
+  const endBal = !byRows && days.length ? days[days.length - 1].balance_end : null;
+  const setF = (k, v) => { const same = k === 'title' ? F.title && F.title.key === v.key : F[k] === v; F[k] = same ? null : v; renderTable(); };
+  const fchip = (label, k) => el('button', { class: 'pc-fchip', type: 'button', 'aria-label': `Снять фильтр: ${label}`, onclick: () => { F[k] = null; renderTable(); } }, label, el('span', { 'aria-hidden': 'true' }, ' ✕'));
+  const fbar = filtered ? el('div', { class: 'pc-fbar' },
+    F.date ? fchip(short(F.date), 'date') : null, F.title ? fchip(F.title.label, 'title') : null, F.article ? fchip(F.article, 'article') : null,
+    el('b', {}, sumIn ? `+${n(sumIn)} ₽` : null, sumIn && sumOut ? ' · ' : null, sumOut || !sumIn ? `${n(sumOut)} ₽` : null),
+    el('span', { class: 'hint' }, `${rows.length} ${plural(rows.length, 'операция', 'операции', 'операций')}` + (pc.manual ? ' · только ручные' : '')),
+    el('button', { class: 'link', type: 'button', style: 'padding:0', onclick: () => { pc.f = { date: null, title: null, article: null }; renderTable(); } }, 'Сбросить фильтр')) : null;
   const title = over ? 'Просроченные за всё время' : !pc.sel ? `${MONTHS[pd(D.from).getMonth()]} целиком`
     : from === to ? dayTitle(from, D.today) : `${short(from)} — ${short(to)}`;
   const seg = el('div', { class: 'seg seg3 pc-flow', role: 'group', 'aria-label': 'Тип' }, ...[['all', 'Все'], ['in', 'Приходы'], ['out', 'Расходы']].map(([k, v]) =>
@@ -1185,11 +1215,15 @@ async function renderTable() {
       r.manual ? el('button', { class: 'pc-check' + (r.confirmed ? ' on' : ''), type: 'button', 'aria-label': r.confirmed ? 'Снять подтверждение' : 'Подтвердить',
           onclick: () => toggleConfirm(r) }, r.confirmed ? '✓' : '')
         : el('span', { class: 'pc-check dot', style: `--c:${c}` }),
-      wide ? el('span', { class: 'pc-date' + (r.state === 'overdue' ? ' st-bad' : '') }, dm(r.date) + '.' + r.date.slice(0, 4)) : null,
-      el(r.manual ? 'button' : 'span', { class: 'pc-main', type: r.manual ? 'button' : null, onclick: r.manual ? () => openOp(r) : null },
+      wide ? el('button', { class: 'pc-date' + (r.state === 'overdue' ? ' st-bad' : '') + (F.date === r.date ? ' on' : ''), type: 'button',
+        title: 'Только этот день', onclick: () => setF('date', r.date) }, dm(r.date) + '.' + r.date.slice(0, 4)) : null,
+      el('button', { class: 'pc-main' + (F.title && F.title.key === titleKey(r.title) ? ' on' : ''), type: 'button', title: 'Только это название',
+          onclick: () => setF('title', { key: titleKey(r.title), label: titleLabel(r.title) }) },
         el('b', {}, r.title), el('small', { class: r.state === 'overdue' ? 'st-bad' : '' }, meta)),
-      r.article ? el('span', { class: 'pc-chip', style: `--c:${c}` }, r.article) : (wide ? el('span', {}) : null),
+      r.article ? el('button', { class: 'pc-chip' + (F.article === r.article ? ' on' : ''), type: 'button', style: `--c:${c}`, title: 'Только эта статья',
+        onclick: () => setF('article', r.article) }, r.article) : (wide ? el('span', {}) : null),
       el('span', { class: 'pc-amt' + (r.direction === 'in' ? ' in' : '') }, (r.direction === 'in' ? '+' : '') + n(r.rub) + ' ₽'),
+      r.manual ? el('button', { class: 'pc-edit', type: 'button', 'aria-label': 'Открыть операцию', onclick: () => openOp(r) }, '✎') : (wide ? el('span', { class: 'pc-edit' }) : null),
       wide ? (r.manual ? el('span', { class: 'pc-handle', title: 'Перетащи на день графика', 'aria-hidden': 'true', onpointerdown: (e) => startOpDrag(e, r) }, '⠿') : el('span', {})) : null);
   };
   const nOver = D.overdue.length;
@@ -1203,10 +1237,11 @@ async function renderTable() {
       el('label', { class: 'pc-tgl' }, el('input', { type: 'checkbox', checked: pc.manual, onchange: (e) => { pc.manual = e.target.checked; renderTable(); } }), 'Только ручные'),
       el('button', { class: 'pc-over' + (over ? ' on' : ''), type: 'button', disabled: !nOver && !over,
         onclick: () => { pc.scope = over ? 'period' : 'overdue'; renderTable(); } }, over ? 'К выделенному' : `Просроченные · ${nOver}`)),
+    fbar,
     over ? el('div', { class: 'hint' }, 'Дата прошла, а подтверждения нет. Поставь галку и выбери день оплаты — операция встанет в факт. Или перенеси вперёд: открой и поменяй дату.') : null,
     rows.length ? el('div', { class: 'pc-rows' }, ...rows.map(row))
       : el('div', { class: 'empty' }, over ? 'Просроченных нет.' : !pc.manual && pc.facts[from + '|' + to] === 'loading' ? 'Загружаю…'
-        : pc.manual ? 'Ручных операций в выделенных днях нет. «＋ Операция» — запланировать доход или расход.' : 'Операций нет.'),
+        : filtered ? 'Под фильтр ничего не попало.' : pc.manual ? 'Ручных операций в выделенных днях нет. «＋ Операция» — запланировать доход или расход.' : 'Операций нет.'),
   ].filter(Boolean));
 }
 const LIFE_RU = 'Жизнь';
@@ -1231,7 +1266,11 @@ function opMenu(e, o) {
   m.style.top = Math.min(e.clientY, window.innerHeight - 230) + 'px';
 }
 document.addEventListener('click', () => $('pcMenu').classList.remove('open'));
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('pcMenu').classList.remove('open'); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if ($('pcMenu').classList.contains('open')) { $('pcMenu').classList.remove('open'); return; }
+  if (bstate.section === 'cal' && pc.sel && !document.querySelector('.scrim.open')) clearSel();
+});
 
 // ---------- шторка операции: новая / правка / копия / разбивка ----------
 let opEd = null;
