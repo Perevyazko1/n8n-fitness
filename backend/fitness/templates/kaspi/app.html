@@ -130,8 +130,19 @@
   .seg button[aria-pressed="true"] { background: var(--bg); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
   .field input[type="text"] { font-size: 15px; }
   .btn.danger { background: none; color: var(--bad); height: 40px; }
-  /* разделы: Траты / Календарь */
-  .sections { grid-template-columns: repeat(2, 1fr); }
+  /* разделы: Траты / Календарь / Сверка */
+  .sections { grid-template-columns: repeat(3, 1fr); }
+  /* ---- сверка ---- */
+  .rc-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .rc-row + .rc-row { border-top: 1px solid var(--sep); padding-top: 10px; }
+  .rc-row input { border: 1px solid var(--sep); border-radius: 12px; padding: 10px 12px; font-size: 16px; background: var(--bg); color: var(--text); min-width: 0; height: 44px; }
+  .rc-row .rc-src { flex: 1 1 190px; }
+  .rc-row .rc-amt { flex: 1 1 110px; font-weight: 700; text-align: right; }
+  .rc-row .rc-cur { flex: none; width: 138px; }
+  .rc-row .rc-cur button { height: 36px; font-size: 16px; }
+  .rc-eq { flex: 0 0 100%; text-align: right; padding-right: 40px; }
+  .rc-eq:empty { display: none; }
+  .rc-diff { font-size: 26px; font-weight: 800; }
   .btn.ghost { background: var(--soft); color: var(--text); height: 44px; }
   .btn.small { height: 36px; width: auto; padding: 0 14px; font-size: 13.5px; border-radius: 10px; flex: none; }
   .btn.done { background: none; color: var(--good); }
@@ -151,7 +162,7 @@
   .field select, .field textarea { border: 1px solid var(--sep); border-radius: 12px; padding: 12px; font-size: 15px; background: var(--bg); color: var(--text); width: 100%; }
   .seg3 { grid-template-columns: repeat(3, 1fr); }
   /* ---- платёжный календарь ---- */
-  @media (min-width: 900px) { main.wide { max-width: 1240px; } main.wide .sections { max-width: 320px; } }
+  @media (min-width: 900px) { main.wide { max-width: 1240px; } main.wide .sections { max-width: 440px; } }
   .pc-top { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
   .pc-top .daynav { min-width: 280px; }
   .pc-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -267,6 +278,7 @@
   <div class="tabs sections" role="tablist" id="sections">
     <button role="tab" data-s="spend">Траты</button>
     <button role="tab" data-s="cal">Календарь</button>
+    <button role="tab" data-s="rec">Сверка</button>
   </div>
   <div id="secSpend" style="display:contents">
   <div class="chips" id="cards" role="group" aria-label="Карта"></div>
@@ -290,6 +302,7 @@
   <div class="fresh" id="fresh"></div>
   </div>
   <div id="secCal" style="display:none"></div>
+  <div id="secRec" style="display:none"></div>
 </main>
 <div class="pc-menu" id="pcMenu" role="menu"></div>
 <div class="pc-toast" id="pcToast" role="status"></div>
@@ -949,7 +962,7 @@ const isWide = () => wideMq.matches;
 
 const bstate = { section: 'spend' };
 try { bstate.section = localStorage.getItem('kaspi.section') || 'spend'; } catch (e) {}
-const SECTIONS = { spend: 'secSpend', cal: 'secCal' };
+const SECTIONS = { spend: 'secSpend', cal: 'secCal', rec: 'secRec' };
 function showSection(s) {
   if (!SECTIONS[s]) s = 'spend';
   bstate.section = s;
@@ -957,11 +970,11 @@ function showSection(s) {
   for (const [k, id] of Object.entries(SECTIONS)) $(id).style.display = k === s ? 'contents' : 'none';
   document.querySelectorAll('#sections button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.s === s)));
   document.querySelector('main').classList.toggle('wide', s === 'cal');
-  if (s === 'spend') reload(); else loadCal();
+  if (s === 'spend') reload(); else if (s === 'cal') loadCal(); else loadRec();
 }
 document.querySelectorAll('#sections button').forEach((b) => b.addEventListener('click', () => showSection(b.dataset.s)));
 
-const pc = { month: null, data: null, sel: null, flow: 'all', manual: true, scope: 'period', facts: {}, win: null,
+const pc = { month: null, data: null, sel: null, flow: 'all', pay: 'all', manual: true, scope: 'period', facts: {}, win: null,
   f: { date: null, title: null, article: null } };   // фильтры таблицы: клик по дате / названию / статье
 // «Grab* A-A58J…» и «Grab* A-A57P…» — один продавец: ключ названия — часть до «*»
 const titleKey = (t) => String(t || '').split('*')[0].trim().toLowerCase();
@@ -1202,11 +1215,13 @@ async function renderTable() {
   const F = pc.f;
   if (F.date && (over || F.date < from || F.date > to)) F.date = null;      // день вне выделения — фильтр по дате снимаем
   const filtered = !!(F.date || F.title || F.article);
+  const pay = over || pc.manual ? 'all' : pc.pay;                            // наличные / безнал — только строки выписки и наличных, ручные скрыты
   rows = rows.filter((r) => (pc.flow === 'all' || r.direction === pc.flow) && (!F.date || r.date === F.date)
+      && (pay === 'all' || (!r.manual && !!r.cash === (pay === 'cash')))
       && (!F.title || titleKey(r.title) === F.title.key) && (!F.article || (r.article || '') === F.article))
     .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (b.manual ? 1 : 0) - (a.manual ? 1 : 0));
   const days = D.days.filter((d) => d.date >= from && d.date <= to);
-  const byRows = over || filtered;                                           // с фильтром итог — по строкам списка
+  const byRows = over || filtered || pay !== 'all';                                          // с фильтром итог — по строкам списка
   const sumIn = byRows ? rows.filter((r) => r.direction === 'in').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.in_rub, 0);
   const sumOut = byRows ? rows.filter((r) => r.direction === 'out').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.out_rub, 0);
   const endBal = !byRows && days.length ? days[days.length - 1].balance_end : null;
@@ -1222,6 +1237,9 @@ async function renderTable() {
     : from === to ? dayTitle(from, D.today) : `${short(from)} — ${short(to)}`;
   const seg = el('div', { class: 'seg seg3 pc-flow', role: 'group', 'aria-label': 'Тип' }, ...[['all', 'Все'], ['in', 'Приходы'], ['out', 'Расходы']].map(([k, v]) =>
     el('button', { type: 'button', 'aria-pressed': String(pc.flow === k), onclick: () => { pc.flow = k; renderTable(); } }, v)));
+  const paySeg = over ? null : el('div', { class: 'seg seg3 pc-flow', role: 'group', 'aria-label': 'Способ оплаты' }, ...[['all', 'Любые'], ['cash', 'Наличные'], ['card', 'Безнал']].map(([k, v]) =>
+    el('button', { type: 'button', 'aria-pressed': String(pay === k), title: k === 'card' ? 'Траты из выписок' : k === 'cash' ? 'Траты наличными' : '',
+      onclick: () => { pc.pay = k; if (k !== 'all') pc.manual = false; renderTable(); } }, v)));
   const row = (r) => {
     const c = r.manual ? artColor(r.article || r.title) : COLORS[r.category];
     const meta = [wide ? null : dm(r.date), r.manual ? STATE_RU[r.state] : r.cash ? 'наличные' : 'выписка', r.comment || null].filter(Boolean).join(' · ');
@@ -1248,15 +1266,15 @@ async function renderTable() {
           el('span', { style: 'color:var(--good)' }, `приход +${n(sumIn)} ₽`), ` · расход ${n(sumOut)} ₽`,
           endBal != null ? ' · ' : null, endBal != null ? el('b', { style: `color:${endBal < 0 ? 'var(--bad)' : 'var(--text)'}` }, `на конец ${sg(endBal)} ₽`) : null)),
       !over && pc.sel ? el('button', { class: 'link', style: 'padding:0', onclick: () => { pc.sel = null; paintSel(); renderTable(); } }, 'Весь месяц') : null),
-    el('div', { class: 'pc-filters' }, seg,
-      el('label', { class: 'pc-tgl' }, el('input', { type: 'checkbox', checked: pc.manual, onchange: (e) => { pc.manual = e.target.checked; renderTable(); } }), 'Только ручные'),
+    el('div', { class: 'pc-filters' }, ...[seg, paySeg,
+      el('label', { class: 'pc-tgl' }, el('input', { type: 'checkbox', checked: pc.manual, onchange: (e) => { pc.manual = e.target.checked; if (pc.manual) pc.pay = 'all'; renderTable(); } }), 'Только ручные'),
       el('button', { class: 'pc-over' + (over ? ' on' : ''), type: 'button', disabled: !nOver && !over,
-        onclick: () => { pc.scope = over ? 'period' : 'overdue'; renderTable(); } }, over ? 'К выделенному' : `Просроченные · ${nOver}`)),
+        onclick: () => { pc.scope = over ? 'period' : 'overdue'; renderTable(); } }, over ? 'К выделенному' : `Просроченные · ${nOver}`)].filter(Boolean)),
     fbar,
     over ? el('div', { class: 'hint' }, 'Дата прошла, а подтверждения нет. Поставь галку и выбери день оплаты — операция встанет в факт. Или перенеси вперёд: открой и поменяй дату.') : null,
     rows.length ? el('div', { class: 'pc-rows' }, ...rows.map(row))
       : el('div', { class: 'empty' }, over ? 'Просроченных нет.' : !pc.manual && pc.facts[from + '|' + to] === 'loading' ? 'Загружаю…'
-        : filtered ? 'Под фильтр ничего не попало.' : pc.manual ? 'Ручных операций в выделенных днях нет. «＋ Операция» — запланировать доход или расход.' : 'Операций нет.'),
+        : filtered || pay !== 'all' ? 'Под фильтр ничего не попало.' : pc.manual ? 'Ручных операций в выделенных днях нет. «＋ Операция» — запланировать доход или расход.' : 'Операций нет.'),
   ].filter(Boolean));
 }
 
@@ -1419,6 +1437,131 @@ async function addCashFromCal() {
   if (!data) await reload();
   if (data) $('addCash').click();
 }
+// ================= сверка (plan.py: recon_get / recon_save / recon_delete) =================
+// Вписываем, сколько денег реально лежит по источникам (название — руками, валюта ₽ / ₸ / ₫), всё переводится в ₽
+// по курсу ЦБ и сравнивается с «Остатком сегодня» календаря. Сохранение только пишет историю, остаток не правит.
+const RC_CUR = { RUB: '₽', KZT: '₸', VND: '₫' };
+const RC_NAME = { RUB: 'Рубли', KZT: 'Тенге', VND: 'Донги' };
+const rc = { data: null, rows: null, key: null };
+const rcBlank = () => ({ source: '', cur: 'RUB', amount: '' });
+const rcRate = (cur) => cur === 'RUB' ? 1 : rc.data.fx ? rc.data.fx[cur === 'KZT' ? 'kzt_rub' : 'vnd_rub'] : null;
+// «−15 000» — долг по кредитке; дальше как parseAmount («97к», «1,5кк»)
+const rcNum = (v) => { const t = String(v || '').trim(), neg = /^[-−]/.test(t), x = parseAmount(t.replace(/^[-−]/, '')); return neg ? -x : x; };
+const rcHas = (r) => String(r.amount).trim() !== '';
+const rcAmt = (v, cur) => `${sg(v)} ${RC_CUR[cur] || ''}`;
+
+async function loadRec() {
+  try {
+    rc.data = await papi('recon_get');
+    if (!rc.key) rc.key = 'app|recon|' + uid();
+    if (!rc.rows) {                               // источники и валюты — как в прошлой сверке, суммы пустые
+      const last = rc.data.history[0];
+      rc.rows = last && last.items.length ? last.items.map((i) => ({ source: i.source, cur: i.currency, amount: '' })) : [rcBlank()];
+    }
+    renderRec();
+  } catch (e) { $('secRec').replaceChildren(card(el('div', { class: 'error' }, e.message))); }
+}
+function rcCalc() {
+  let total = 0, filled = 0;
+  for (const r of rc.rows) {
+    const a = rcNum(r.amount), rate = rcRate(r.cur);
+    r.rub = rcHas(r) && Number.isFinite(a) && rate ? a * rate : null;
+    if (r.rub != null) { total += r.rub; filled++; }
+  }
+  return { total, filled };
+}
+// пересчёт без перерисовки строк — иначе поле теряет фокус на каждой цифре
+function rcPaint() {
+  const { total, filled } = rcCalc(), exp = rc.data.expected_rub;
+  rc.rows.forEach((r, i) => { const e = $('rcEq' + i); if (e) e.textContent = r.cur !== 'RUB' && r.rub != null ? `≈ ${sg(r.rub)} ₽` : ''; });
+  $('rcTotal').textContent = filled ? `${sg(total)} ₽` : '—';
+  const d = $('rcDiff'), h = $('rcDiffHint');
+  d.style.color = '';
+  if (exp == null) { d.textContent = '—'; h.textContent = 'Остатка по календарю на сегодня нет — задай начальный остаток в «Календаре». Сверку можно сохранить и без него, но разницы не будет.'; return; }
+  if (!filled) { d.textContent = '—'; h.textContent = 'Впиши суммы — покажу разницу с остатком календаря.'; return; }
+  const diff = Math.round(total - exp);
+  d.textContent = diff === 0 ? 'Сошлось' : `${diff > 0 ? '+' : '−'}${n(diff)} ₽`;
+  d.style.color = diff === 0 ? 'var(--good)' : diff < 0 ? 'var(--bad)' : 'var(--warn)';
+  h.textContent = diff === 0 ? 'Денег ровно столько, сколько по календарю.'
+    : diff < 0 ? 'Денег меньше, чем по календарю: есть траты, которых нет в выписке и в операциях.'
+    : 'Денег больше, чем по календарю: не записан приход или расход посчитан дважды.';
+}
+function renderRec() {
+  const D = rc.data, fx = D.fx, exp = D.expected_rub;
+  const known = [...new Set(D.history.flatMap((x) => x.items.map((i) => i.source)))];
+  const rowEl = (r, i) => el('div', { class: 'rc-row' },
+    el('input', { class: 'rc-src', type: 'text', value: r.source, maxlength: 60, list: 'rcSources', autocomplete: 'off',
+      placeholder: 'Источник: Kaspi, наличные, Т-Банк…', 'aria-label': 'Источник', oninput: (e) => { r.source = e.target.value; } }),
+    el('div', { class: 'seg seg3 rc-cur', role: 'group', 'aria-label': 'Валюта' }, ...Object.entries(RC_CUR).map(([k, v]) =>
+      el('button', { type: 'button', 'aria-pressed': String(r.cur === k), title: RC_NAME[k], 'aria-label': RC_NAME[k],
+        onclick: () => { r.cur = k; renderRec(); } }, v))),
+    el('input', { class: 'rc-amt', type: 'text', value: r.amount, inputmode: 'decimal', autocomplete: 'off', placeholder: '0',
+      'aria-label': `Сумма, ${RC_NAME[r.cur].toLowerCase()}`, oninput: (e) => { r.amount = e.target.value; rcPaint(); } }),
+    el('button', { class: 'xdel', type: 'button', 'aria-label': 'Убрать источник',
+      onclick: () => { rc.rows.splice(i, 1); if (!rc.rows.length) rc.rows.push(rcBlank()); renderRec(); } }, '×'),
+    el('small', { class: 'rc-eq hint', id: 'rcEq' + i }));
+  const rate = (v, k) => (v * k).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+  const form = card(
+    el('div', {}, el('b', { style: 'font-size:17px' }, `Сверка на ${dayTitle(D.today, D.today)}`),
+      el('div', { class: 'hint' }, 'Сколько денег лежит на самом деле. Источник пишешь сам, валюту выбираешь: рубли, тенге или донги.')),
+    el('datalist', { id: 'rcSources' }, ...known.map((v) => el('option', { value: v }))),
+    el('div', { class: 'rows' }, ...rc.rows.map(rowEl)),
+    el('button', { class: 'btn ghost', type: 'button', onclick: () => { rc.rows.push(rcBlank()); renderRec(); } }, '＋ Источник'),
+    el('div', { class: 'hint' }, fx ? `Курс ЦБ на ${short(fx.day)}: 1 ₸ = ${rate(fx.kzt_rub, 1)} ₽` + (fx.vnd_rub ? ` · 1 000 ₫ = ${rate(fx.vnd_rub, 1000)} ₽` : ' · донга у ЦБ нет')
+      : 'Курса ЦБ нет — сверить можно только рубли.'),
+    el('div', { class: 'rw' }, el('span', {}, 'По факту'), el('b', { id: 'rcTotal' }, '—')),
+    el('div', { class: 'rw' }, el('span', {}, 'По календарю · остаток сегодня'), el('b', {}, exp != null ? `${sg(exp)} ₽` : '—')),
+    el('div', { class: 'sum', style: 'align-items:baseline' }, el('span', {}, 'Разница'), el('span', { class: 'rc-diff', id: 'rcDiff' }, '—')),
+    el('div', { class: 'hint', id: 'rcDiffHint' }),
+    el('div', { class: 'error', id: 'rcMsg', role: 'alert', hidden: true }),
+    el('button', { class: 'btn', type: 'button', onclick: (e) => saveRec(e.currentTarget) }, 'Сохранить сверку'));
+
+  const hist = D.history.length ? card(
+    el('b', { style: 'font-size:17px' }, 'Прошлые сверки'),
+    el('div', { class: 'rows' }, ...D.history.map((x) => {
+      const at = new Date(x.at), hm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+      const diff = x.diff_rub == null ? null : Math.round(x.diff_rub);
+      return el('div', { class: 'rw', style: 'align-items:flex-start' },
+        el('div', { class: 'm' }, el('b', {}, `${short(x.date)}, ${hm}`),
+          el('small', { style: 'white-space:normal' }, x.items.map((i) => `${i.source} ${rcAmt(i.amount, i.currency)}`).join(' · ')),
+          el('small', {}, `по факту ${sg(x.total_rub)} ₽` + (x.expected_rub != null ? ` · по календарю ${sg(x.expected_rub)} ₽` : ''))),
+        el('div', { class: 'r', style: `color:${diff == null ? 'var(--hint)' : diff === 0 ? 'var(--good)' : diff < 0 ? 'var(--bad)' : 'var(--warn)'}` },
+          diff == null ? '—' : diff === 0 ? 'сошлось' : `${diff > 0 ? '+' : '−'}${n(diff)} ₽`),
+        el('button', { class: 'xdel', type: 'button', 'aria-label': 'Удалить сверку', onclick: (e) => delRec(e.currentTarget, x.id) }, '×'));
+    }))) : null;
+  $('secRec').replaceChildren(...[form, hist].filter(Boolean));
+  rcPaint();
+}
+async function saveRec(btn) {
+  const msg = $('rcMsg'), fail = (t) => { msg.textContent = t; msg.hidden = false; };
+  msg.hidden = true;
+  const items = [];
+  for (const r of rc.rows) {
+    const src = r.source.trim();
+    if (!src && !rcHas(r)) continue;                        // пустая строка — пропускаем
+    if (!src) return fail('У каждой суммы должен быть источник.');
+    const a = rcNum(r.amount);
+    if (!rcHas(r) || !Number.isFinite(a)) return fail(`«${src}»: укажи сумму, например 120000 или 97к.`);
+    if (!rcRate(r.cur)) return fail(`«${src}»: нет курса ЦБ для этой валюты.`);
+    items.push({ source: src, currency: r.cur, amount: a });
+  }
+  if (!items.length) return fail('Добавь хотя бы один источник с суммой.');
+  btn.disabled = true; btn.textContent = 'Сохраняю…';
+  try {
+    await papi('recon_save', { items, key: rc.key });
+    rc.key = null; rc.rows = null; haptic(); toast('Сверка сохранена');
+    await loadRec();
+  } catch (e) { fail(e.message); btn.disabled = false; btn.textContent = 'Сохранить сверку'; }
+}
+async function delRec(btn, id) {
+  if (!btn.dataset.sure) {                                  // второй тап подтверждает
+    btn.dataset.sure = '1'; btn.textContent = '✓'; btn.style.color = 'var(--bad)'; btn.setAttribute('aria-label', 'Точно удалить сверку');
+    setTimeout(() => { if (btn.isConnected) { delete btn.dataset.sure; btn.textContent = '×'; btn.style.color = ''; btn.setAttribute('aria-label', 'Удалить сверку'); } }, 3000);
+    return;
+  }
+  try { await papi('recon_delete', { id }); await loadRec(); } catch (e) { toast(e.message); }
+}
+
 wideMq.addEventListener('change', () => { if (bstate.section === 'cal' && pc.data) { pc.win = null; renderCal(); } });
 
 showSection(bstate.section);

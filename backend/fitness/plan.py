@@ -15,8 +15,12 @@ kaspi-pay: платёжный календарь — факт до сегодн�
 - Остаток: kaspi_plan_anchor = деньги на НАЧАЛО дня anchor.date; дальше + приход − расход по дням.
   До даты якоря остатка нет (None).
 - Неделя — Пт–Чт, как у лимита.
+- Сверка (kaspi_recon, схема в kaspi-pay/sql/2026-12-28_recon.sql): пользователь вписывает, сколько денег реально
+  лежит по источникам (название — свободный текст, валюта ₽/₸/₫), мы переводим в ₽ по курсу ЦБ и пишем разницу
+  с «Остатком сегодня». Только запись в историю: начальный остаток и операции сверка не трогает.
 """
 import calendar as _cal
+import json
 import math
 import uuid
 from datetime import date, timedelta
@@ -355,8 +359,90 @@ def facts(b, user_id=None):
     return {"ok": True, "items": items}
 
 
+# ---------- сверка ----------
+RECON_CUR = ("RUB", "KZT", "VND")
+MAX_RECON_ITEMS = 30
+RECON_HISTORY = 30
+
+
+def _fx():
+    day, kzt, vnd = kaspi._fx_rate()
+    return {"day": day.isoformat(), "kzt_rub": float(kzt), "vnd_rub": float(vnd) if vnd else None}
+
+
+def _f(v):
+    return float(v) if v is not None else None
+
+
+def recon_get(b, user_id=None):
+    """→ остаток календаря на сегодня, курс ЦБ и последние сверки (свежие сверху). Только чтение."""
+    try:
+        fx = _fx()
+    except KaspiError:                           # курса нет совсем — рубли сверить всё равно можно
+        fx = None
+    with connection.cursor() as cur:
+        cur.execute("""SELECT id, date, items, total_rub, expected_rub, diff_rub, created_at
+                         FROM kaspi_recon ORDER BY created_at DESC, id DESC LIMIT %s""", [RECON_HISTORY])
+        rows = cur.fetchall()
+    history = [{"id": i, "date": d.isoformat(), "at": at.isoformat(),
+                "items": json.loads(items) if isinstance(items, str) else items,     # jsonb из Django-курсора — строка
+                "total_rub": float(total), "expected_rub": _f(exp), "diff_rub": _f(diff)}
+               for i, d, items, total, exp, diff, at in rows]
+    return {"ok": True, "today": today_vn().isoformat(), "expected_rub": calendar({})["balance_now"],
+            "fx": fx, "history": history}
+
+
+def recon_save(b, user_id=None):
+    """{items: [{source, currency: RUB|KZT|VND, amount}], key} — сумма источников в ₽ против «Остатка сегодня».
+    amount может быть нулём или минусом (долг по кредитке). Разницу считаем здесь, не на фронте."""
+    key, raw = _key(b), b.get("items")
+    if not isinstance(raw, list) or not (1 <= len(raw) <= MAX_RECON_ITEMS):
+        raise KaspiError(f"items: от 1 до {MAX_RECON_ITEMS} источников")
+    fx, items = None, []
+    for i, it in enumerate(raw):
+        if not isinstance(it, dict):
+            raise KaspiError(f"items[{i}]: нужен объект {{source, currency, amount}}")
+        source = _text(it.get("source"), f"items[{i}].source", 60, required=True)
+        cur_code = str(it.get("currency") or "").upper()
+        if cur_code not in RECON_CUR:
+            raise KaspiError(f"items[{i}].currency: {', '.join(RECON_CUR)}")
+        amount = _num(it.get("amount"), f"items[{i}].amount", positive=False)
+        rate = 1.0
+        if cur_code != "RUB":
+            fx = fx or _fx()
+            rate = fx["kzt_rub" if cur_code == "KZT" else "vnd_rub"]
+            if not rate:
+                raise KaspiError(f"items[{i}].currency: нет курса ЦБ для {cur_code}")
+        items.append({"source": source, "currency": cur_code, "amount": amount, "rate": rate,
+                      "rub": round(amount * rate, 2)})
+    total = round(sum(x["rub"] for x in items), 2)
+    expected = calendar({})["balance_now"]
+    diff = round(total - expected, 2) if expected is not None else None
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO kaspi_recon (date, items, total_rub, expected_rub, diff_rub, key, created_by)
+                       VALUES (%s, %s::jsonb, %s, %s, %s, %s, %s)
+                       ON CONFLICT (key) DO NOTHING RETURNING id""",
+                    [today_vn(), json.dumps(items, ensure_ascii=False), total, expected, diff, key, user_id])
+        row = cur.fetchone()
+        if row:
+            return {"ok": True, "id": row[0], "result": "created", "total_rub": total, "expected_rub": expected,
+                    "diff_rub": diff}
+        cur.execute("SELECT id FROM kaspi_recon WHERE key = %s", [key])
+        return {"ok": True, "id": cur.fetchone()[0], "result": "duplicate"}
+
+
+def recon_delete(b, user_id=None):
+    rid = _int(b.get("id"))
+    with connection.cursor() as cur:
+        cur.execute("DELETE FROM kaspi_recon WHERE id = %s RETURNING id", [rid])
+        if not cur.fetchone():
+            raise KaspiError(f"id: сверки {rid} нет")
+    return {"ok": True, "id": rid}
+
+
 ACTIONS = {
     "calendar": calendar, "facts": facts,
+    "recon_get": recon_get, "recon_save": recon_save, "recon_delete": recon_delete,
     "op_add": op_add, "op_update": op_update, "op_delete": op_delete,
     "op_confirm": op_confirm, "op_unconfirm": op_unconfirm, "op_split": op_split,
     "anchor_set": anchor_set,
