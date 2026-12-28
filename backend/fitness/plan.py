@@ -392,10 +392,9 @@ def recon_get(b, user_id=None):
             "fx": fx, "history": history}
 
 
-def recon_save(b, user_id=None):
-    """{items: [{source, currency: RUB|KZT|VND, amount}], key} — сумма источников в ₽ против «Остатка сегодня».
-    amount может быть нулём или минусом (долг по кредитке). Разницу считаем здесь, не на фронте."""
-    key, raw = _key(b), b.get("items")
+def _recon_items(raw, old_rates=None):
+    """Строки сверки → [{source, currency, amount, rate, rub}]. old_rates — курсы прошлой версии сверки
+    ({'KZT': .., 'VND': ..}): при правке старой сверки валюту считаем по ним, а не по сегодняшнему курсу."""
     if not isinstance(raw, list) or not (1 <= len(raw) <= MAX_RECON_ITEMS):
         raise KaspiError(f"items: от 1 до {MAX_RECON_ITEMS} источников")
     fx, items = None, []
@@ -409,12 +408,21 @@ def recon_save(b, user_id=None):
         amount = _num(it.get("amount"), f"items[{i}].amount", positive=False)
         rate = 1.0
         if cur_code != "RUB":
-            fx = fx or _fx()
-            rate = fx["kzt_rub" if cur_code == "KZT" else "vnd_rub"]
+            rate = (old_rates or {}).get(cur_code)
+            if not rate:
+                fx = fx or _fx()
+                rate = fx["kzt_rub" if cur_code == "KZT" else "vnd_rub"]
             if not rate:
                 raise KaspiError(f"items[{i}].currency: нет курса ЦБ для {cur_code}")
         items.append({"source": source, "currency": cur_code, "amount": amount, "rate": rate,
                       "rub": round(amount * rate, 2)})
+    return items
+
+
+def recon_save(b, user_id=None):
+    """{items: [{source, currency: RUB|KZT|VND, amount}], key} — сумма источников в ₽ против «Остатка сегодня».
+    amount может быть нулём или минусом (долг по кредитке). Разницу считаем здесь, не на фронте."""
+    key, items = _key(b), _recon_items(b.get("items"))
     total = round(sum(x["rub"] for x in items), 2)
     expected = calendar({})["balance_now"]
     diff = round(total - expected, 2) if expected is not None else None
@@ -431,6 +439,30 @@ def recon_save(b, user_id=None):
         return {"ok": True, "id": cur.fetchone()[0], "result": "duplicate"}
 
 
+def recon_update(b, user_id=None):
+    """{id, items} — правка сохранённой сверки. Сегодняшняя: свежий курс и свежий «Остаток сегодня».
+    Прошлых дней: остаток календаря и курсы остаются как были в день сверки, меняются только источники и суммы."""
+    rid, today = _int(b.get("id")), today_vn()
+    with connection.cursor() as cur:
+        cur.execute("SELECT date, items, expected_rub FROM kaspi_recon WHERE id = %s FOR UPDATE", [rid])
+        row = cur.fetchone()
+        if not row:
+            raise KaspiError(f"id: сверки {rid} нет")
+        d, old, expected = row[0], row[1], _f(row[2])
+        old_rates = None
+        if d == today:
+            expected = calendar({})["balance_now"]
+        else:
+            old = json.loads(old) if isinstance(old, str) else old
+            old_rates = {x["currency"]: x["rate"] for x in old if x.get("currency") != "RUB" and x.get("rate")}
+        items = _recon_items(b.get("items"), old_rates)
+        total = round(sum(x["rub"] for x in items), 2)
+        diff = round(total - expected, 2) if expected is not None else None
+        cur.execute("UPDATE kaspi_recon SET items = %s::jsonb, total_rub = %s, expected_rub = %s, diff_rub = %s WHERE id = %s",
+                    [json.dumps(items, ensure_ascii=False), total, expected, diff, rid])
+    return {"ok": True, "id": rid, "total_rub": total, "expected_rub": expected, "diff_rub": diff}
+
+
 def recon_delete(b, user_id=None):
     rid = _int(b.get("id"))
     with connection.cursor() as cur:
@@ -442,7 +474,7 @@ def recon_delete(b, user_id=None):
 
 ACTIONS = {
     "calendar": calendar, "facts": facts,
-    "recon_get": recon_get, "recon_save": recon_save, "recon_delete": recon_delete,
+    "recon_get": recon_get, "recon_save": recon_save, "recon_update": recon_update, "recon_delete": recon_delete,
     "op_add": op_add, "op_update": op_update, "op_delete": op_delete,
     "op_confirm": op_confirm, "op_unconfirm": op_unconfirm, "op_split": op_split,
     "anchor_set": anchor_set,

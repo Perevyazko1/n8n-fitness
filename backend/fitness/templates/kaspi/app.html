@@ -1442,9 +1442,25 @@ async function addCashFromCal() {
 // по курсу ЦБ и сравнивается с «Остатком сегодня» календаря. Сохранение только пишет историю, остаток не правит.
 const RC_CUR = { RUB: '₽', KZT: '₸', VND: '₫' };
 const RC_NAME = { RUB: 'Рубли', KZT: 'Тенге', VND: 'Донги' };
-const rc = { data: null, rows: null, key: null };
+const rc = { data: null, rows: null, key: null, edit: null };   // edit — правим сохранённую сверку: { id, date, at, expected, rates }
 const rcBlank = () => ({ source: '', cur: 'RUB', amount: '' });
-const rcRate = (cur) => cur === 'RUB' ? 1 : rc.data.fx ? rc.data.fx[cur === 'KZT' ? 'kzt_rub' : 'vnd_rub'] : null;
+// сверку прошлого дня правим по её курсам и её остатку календаря, сегодняшнюю — по текущим (как посчитает сервер)
+const rcOld = () => rc.edit && rc.edit.date !== rc.data.today ? rc.edit : null;
+const rcRate = (cur) => cur === 'RUB' ? 1 : (rcOld() && rcOld().rates[cur]) || (rc.data.fx ? rc.data.fx[cur === 'KZT' ? 'kzt_rub' : 'vnd_rub'] : null);
+const rcExp = () => rcOld() ? rcOld().expected : rc.data.expected_rub;
+// разделители разрядов прямо при вводе: «64400» → «64 400»; курсор остаётся у той же цифры. «97к» не трогаем
+function rcGroup(inp) {
+  const v = inp.value, m = v.replace(/\s/g, '').match(/^([-−]?)(\d*)([.,]\d*)?$/);
+  if (!m) return;
+  const before = v.slice(0, inp.selectionStart).replace(/\s/g, '').length;
+  const out = m[1] + m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (m[3] || '');
+  if (out === v) return;
+  inp.value = out;
+  let pos = 0, seen = 0;
+  while (pos < out.length && seen < before) { if (out[pos] !== ' ') seen++; pos++; }
+  try { inp.setSelectionRange(pos, pos); } catch (e) {}
+}
+const rcFmt = (v) => fin(Math.abs(v)).replace(/^/, v < 0 ? '−' : '');
 // «−15 000» — долг по кредитке; дальше как parseAmount («97к», «1,5кк»)
 const rcNum = (v) => { const t = String(v || '').trim(), neg = /^[-−]/.test(t), x = parseAmount(t.replace(/^[-−]/, '')); return neg ? -x : x; };
 const rcHas = (r) => String(r.amount).trim() !== '';
@@ -1472,7 +1488,7 @@ function rcCalc() {
 }
 // пересчёт без перерисовки строк — иначе поле теряет фокус на каждой цифре
 function rcPaint() {
-  const { total, filled } = rcCalc(), exp = rc.data.expected_rub;
+  const { total, filled } = rcCalc(), exp = rcExp();
   rc.rows.forEach((r, i) => { const e = $('rcEq' + i); if (e) e.textContent = r.cur !== 'RUB' && r.rub != null ? `≈ ${sg(r.rub)} ₽` : ''; });
   $('rcTotal').textContent = filled ? `${sg(total)} ₽` : '—';
   const d = $('rcDiff'), h = $('rcDiffHint');
@@ -1487,7 +1503,7 @@ function rcPaint() {
     : 'Денег больше, чем по календарю: не записан приход или расход посчитан дважды.';
 }
 function renderRec() {
-  const D = rc.data, fx = D.fx, exp = D.expected_rub;
+  const D = rc.data, fx = D.fx, exp = rcExp(), ed = rc.edit, old = rcOld();
   const known = [...new Set(D.history.flatMap((x) => x.items.map((i) => i.source)))];
   const rowEl = (r, i) => el('div', { class: 'rc-row' },
     el('input', { class: 'rc-src', type: 'text', value: r.source, maxlength: 60, list: 'rcSources', autocomplete: 'off',
@@ -1496,41 +1512,51 @@ function renderRec() {
       el('button', { type: 'button', 'aria-pressed': String(r.cur === k), title: RC_NAME[k], 'aria-label': RC_NAME[k],
         onclick: () => { r.cur = k; renderRec(); } }, v))),
     el('input', { class: 'rc-amt', type: 'text', value: r.amount, inputmode: 'decimal', autocomplete: 'off', placeholder: '0',
-      'aria-label': `Сумма, ${RC_NAME[r.cur].toLowerCase()}`, oninput: (e) => { r.amount = e.target.value; rcPaint(); } }),
+      'aria-label': `Сумма, ${RC_NAME[r.cur].toLowerCase()}`, oninput: (e) => { rcGroup(e.target); r.amount = e.target.value; rcPaint(); } }),
     el('button', { class: 'xdel', type: 'button', 'aria-label': 'Убрать источник',
       onclick: () => { rc.rows.splice(i, 1); if (!rc.rows.length) rc.rows.push(rcBlank()); renderRec(); } }, '×'),
     el('small', { class: 'rc-eq hint', id: 'rcEq' + i }));
-  const rate = (v, k) => (v * k).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+  const per = (v) => (1 / v).toLocaleString('ru-RU', { maximumFractionDigits: 1 / v >= 100 ? 0 : 2 });   // сколько валюты за 1 ₽
+  const kzt = rcRate('KZT'), vnd = rcRate('VND');
+  const hm = (isoAt) => { const at = new Date(isoAt); return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
   const form = card(
-    el('div', {}, el('b', { style: 'font-size:17px' }, `Сверка на ${dayTitle(D.today, D.today)}`),
+    el('div', {}, el('b', { style: 'font-size:17px' }, ed ? `Правка сверки от ${short(ed.date)}, ${hm(ed.at)}` : `Сверка на ${dayTitle(D.today, D.today)}`),
       el('div', { class: 'hint' }, 'Сколько денег лежит на самом деле. Источник пишешь сам, валюту выбираешь: рубли, тенге или донги.')),
     el('datalist', { id: 'rcSources' }, ...known.map((v) => el('option', { value: v }))),
     el('div', { class: 'rows' }, ...rc.rows.map(rowEl)),
     el('button', { class: 'btn ghost', type: 'button', onclick: () => { rc.rows.push(rcBlank()); renderRec(); } }, '＋ Источник'),
-    el('div', { class: 'hint' }, fx ? `Курс ЦБ на ${short(fx.day)}: 1 ₸ = ${rate(fx.kzt_rub, 1)} ₽` + (fx.vnd_rub ? ` · 1 000 ₫ = ${rate(fx.vnd_rub, 1000)} ₽` : ' · донга у ЦБ нет')
+    el('div', { class: 'hint' }, kzt || vnd ? `Курс ЦБ ${old ? 'на день сверки' : 'на ' + short(fx.day)}: ` + [kzt ? `1 ₽ = ${per(kzt)} ₸` : null, vnd ? `1 ₽ = ${per(vnd)} ₫` : 'донга у ЦБ нет'].filter(Boolean).join(' · ')
       : 'Курса ЦБ нет — сверить можно только рубли.'),
     el('div', { class: 'rw' }, el('span', {}, 'По факту'), el('b', { id: 'rcTotal' }, '—')),
-    el('div', { class: 'rw' }, el('span', {}, 'По календарю · остаток сегодня'), el('b', {}, exp != null ? `${sg(exp)} ₽` : '—')),
+    el('div', { class: 'rw' }, el('span', {}, old ? `По календарю · остаток ${short(old.date)}` : 'По календарю · остаток сегодня'), el('b', {}, exp != null ? `${sg(exp)} ₽` : '—')),
     el('div', { class: 'sum', style: 'align-items:baseline' }, el('span', {}, 'Разница'), el('span', { class: 'rc-diff', id: 'rcDiff' }, '—')),
     el('div', { class: 'hint', id: 'rcDiffHint' }),
     el('div', { class: 'error', id: 'rcMsg', role: 'alert', hidden: true }),
-    el('button', { class: 'btn', type: 'button', onclick: (e) => saveRec(e.currentTarget) }, 'Сохранить сверку'));
+    el('button', { class: 'btn', type: 'button', onclick: (e) => saveRec(e.currentTarget) }, ed ? 'Сохранить изменения' : 'Сохранить сверку'),
+    ed ? el('button', { class: 'btn ghost', type: 'button', onclick: () => { rc.edit = null; rc.rows = null; loadRec(); } }, 'Отмена') : null);
 
   const hist = D.history.length ? card(
     el('b', { style: 'font-size:17px' }, 'Прошлые сверки'),
     el('div', { class: 'rows' }, ...D.history.map((x) => {
-      const at = new Date(x.at), hm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
       const diff = x.diff_rub == null ? null : Math.round(x.diff_rub);
       return el('div', { class: 'rw', style: 'align-items:flex-start' },
-        el('div', { class: 'm' }, el('b', {}, `${short(x.date)}, ${hm}`),
+        el('div', { class: 'm' }, el('b', {}, `${short(x.date)}, ${hm(x.at)}` + (ed && ed.id === x.id ? ' · правится' : '')),
           el('small', { style: 'white-space:normal' }, x.items.map((i) => `${i.source} ${rcAmt(i.amount, i.currency)}`).join(' · ')),
           el('small', {}, `по факту ${sg(x.total_rub)} ₽` + (x.expected_rub != null ? ` · по календарю ${sg(x.expected_rub)} ₽` : ''))),
         el('div', { class: 'r', style: `color:${diff == null ? 'var(--hint)' : diff === 0 ? 'var(--good)' : diff < 0 ? 'var(--bad)' : 'var(--warn)'}` },
           diff == null ? '—' : diff === 0 ? 'сошлось' : `${diff > 0 ? '+' : '−'}${n(diff)} ₽`),
+        el('button', { class: 'xdel', type: 'button', 'aria-label': 'Изменить сверку', title: 'Изменить', onclick: () => editRec(x) }, '✎'),
         el('button', { class: 'xdel', type: 'button', 'aria-label': 'Удалить сверку', onclick: (e) => delRec(e.currentTarget, x.id) }, '×'));
     }))) : null;
   $('secRec').replaceChildren(...[form, hist].filter(Boolean));
   rcPaint();
+}
+function editRec(x) {
+  rc.edit = { id: x.id, date: x.date, at: x.at, expected: x.expected_rub,
+    rates: Object.fromEntries(x.items.filter((i) => i.currency !== 'RUB' && i.rate).map((i) => [i.currency, i.rate])) };
+  rc.rows = x.items.map((i) => ({ source: i.source, cur: i.currency, amount: rcFmt(i.amount) }));
+  renderRec();
+  $('secRec').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 async function saveRec(btn) {
   const msg = $('rcMsg'), fail = (t) => { msg.textContent = t; msg.hidden = false; };
@@ -1548,10 +1574,12 @@ async function saveRec(btn) {
   if (!items.length) return fail('Добавь хотя бы один источник с суммой.');
   btn.disabled = true; btn.textContent = 'Сохраняю…';
   try {
-    await papi('recon_save', { items, key: rc.key });
-    rc.key = null; rc.rows = null; haptic(); toast('Сверка сохранена');
+    if (rc.edit) await papi('recon_update', { id: rc.edit.id, items });
+    else await papi('recon_save', { items, key: rc.key });
+    const was = rc.edit;
+    rc.key = null; rc.rows = null; rc.edit = null; haptic(); toast(was ? 'Сверка изменена' : 'Сверка сохранена');
     await loadRec();
-  } catch (e) { fail(e.message); btn.disabled = false; btn.textContent = 'Сохранить сверку'; }
+  } catch (e) { fail(e.message); btn.disabled = false; btn.textContent = rc.edit ? 'Сохранить изменения' : 'Сохранить сверку'; }
 }
 async function delRec(btn, id) {
   if (!btn.dataset.sure) {                                  // второй тап подтверждает
@@ -1559,7 +1587,7 @@ async function delRec(btn, id) {
     setTimeout(() => { if (btn.isConnected) { delete btn.dataset.sure; btn.textContent = '×'; btn.style.color = ''; btn.setAttribute('aria-label', 'Удалить сверку'); } }, 3000);
     return;
   }
-  try { await papi('recon_delete', { id }); await loadRec(); } catch (e) { toast(e.message); }
+  try { await papi('recon_delete', { id }); if (rc.edit && rc.edit.id === id) { rc.edit = null; rc.rows = null; } await loadRec(); } catch (e) { toast(e.message); }
 }
 
 wideMq.addEventListener('change', () => { if (bstate.section === 'cal' && pc.data) { pc.win = null; renderCal(); } });
