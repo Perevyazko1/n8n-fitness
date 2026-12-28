@@ -143,6 +143,20 @@
   .rc-eq { flex: 0 0 100%; text-align: right; padding-right: 40px; }
   .rc-eq:empty { display: none; }
   .rc-diff { font-size: 26px; font-weight: 800; }
+  /* прошлые сверки: строка = сверка, столбец = источник; под суммой — изменение с предыдущей сверки */
+  .rc-form { width: 100%; max-width: 720px; box-sizing: border-box; }
+  .rc-tw { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .rc-t { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; }
+  .rc-t th, .rc-t td { padding: 10px 8px; border-bottom: 1px solid var(--sep); text-align: right; white-space: nowrap; vertical-align: top; font-weight: 400; }
+  .rc-t thead th { color: var(--hint); font-size: 12.5px; font-weight: 600; vertical-align: bottom; }
+  .rc-t tbody tr:last-child th, .rc-t tbody tr:last-child td { border-bottom: 0; }
+  .rc-t th:first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); text-align: left; padding-left: 0; }
+  .rc-t tbody th { font-weight: 600; }
+  .rc-t small { display: block; margin-top: 3px; font-size: 12px; color: var(--hint); }
+  .rc-t .none { color: var(--hint); }
+  .rc-t .tot { font-weight: 700; }
+  .rc-t .acts { padding: 4px 0 4px 8px; }
+  .rc-t .acts div { display: flex; justify-content: flex-end; }
   .btn.ghost { background: var(--soft); color: var(--text); height: 44px; }
   .btn.small { height: 36px; width: auto; padding: 0 14px; font-size: 13.5px; border-radius: 10px; flex: none; }
   .btn.done { background: none; color: var(--good); }
@@ -969,7 +983,7 @@ function showSection(s) {
   try { localStorage.setItem('kaspi.section', s); } catch (e) {}
   for (const [k, id] of Object.entries(SECTIONS)) $(id).style.display = k === s ? 'contents' : 'none';
   document.querySelectorAll('#sections button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.s === s)));
-  document.querySelector('main').classList.toggle('wide', s === 'cal');
+  document.querySelector('main').classList.toggle('wide', s === 'cal' || s === 'rec');   // сверке ширина нужна под таблицу источников
   if (s === 'spend') reload(); else if (s === 'cal') loadCal(); else loadRec();
 }
 document.querySelectorAll('#sections button').forEach((b) => b.addEventListener('click', () => showSection(b.dataset.s)));
@@ -1519,7 +1533,7 @@ function renderRec() {
   const per = (v) => (1 / v).toLocaleString('ru-RU', { maximumFractionDigits: 1 / v >= 100 ? 0 : 2 });   // сколько валюты за 1 ₽
   const kzt = rcRate('KZT'), vnd = rcRate('VND');
   const hm = (isoAt) => { const at = new Date(isoAt); return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
-  const form = card(
+  const form = el('section', { class: 'card rc-form' },
     el('div', {}, el('b', { style: 'font-size:17px' }, ed ? `Правка сверки от ${short(ed.date)}, ${hm(ed.at)}` : rc.copy ? `Новая сверка · копия от ${short(rc.copy.date)}, ${hm(rc.copy.at)}` : `Сверка на ${dayTitle(D.today, D.today)}`),
       el('div', { class: 'hint' }, 'Сколько денег лежит на самом деле. Источник пишешь сам, валюту выбираешь: рубли, тенге или донги.')),
     el('datalist', { id: 'rcSources' }, ...known.map((v) => el('option', { value: v }))),
@@ -1535,20 +1549,49 @@ function renderRec() {
     el('button', { class: 'btn', type: 'button', onclick: (e) => saveRec(e.currentTarget) }, ed ? 'Сохранить изменения' : 'Сохранить сверку'),
     ed || rc.copy ? el('button', { class: 'btn ghost', type: 'button', onclick: () => { rc.edit = null; rc.copy = null; rc.rows = null; loadRec(); } }, 'Отмена') : null);
 
-  const hist = D.history.length ? card(
+  // столбцы — все источники из сверок (название без регистра и лишних пробелов + валюта), в порядке появления от свежих
+  const H = D.history, srcKey = (i) => i.source.trim().toLowerCase().replace(/\s+/g, ' ') + '|' + i.currency;
+  const cols = [], seen = new Map();
+  const cells = H.map((x) => {
+    const m = new Map();
+    for (const i of x.items) {
+      const k = srcKey(i);
+      if (!seen.has(k)) { seen.set(k, cols.length); cols.push({ key: k, name: i.source, cur: i.currency }); }
+      m.set(k, (m.get(k) || 0) + i.amount);                 // один источник дважды в сверке — складываем
+    }
+    return m;
+  });
+  const dupName = (c) => cols.some((o) => o !== c && o.name.trim().toLowerCase() === c.name.trim().toLowerCase());
+  const chg = (v, prev) => {                                 // изменение с предыдущей (более старой) сверки
+    if (prev == null) return null;
+    const d = Math.round((v - prev) * 100) / 100;
+    return d === 0 ? 'без изменений' : (d > 0 ? '+' : '−') + n(d);
+  };
+  const hist = H.length ? card(
     el('b', { style: 'font-size:17px' }, 'Прошлые сверки'),
-    el('div', { class: 'rows' }, ...D.history.map((x) => {
-      const diff = x.diff_rub == null ? null : Math.round(x.diff_rub);
-      return el('div', { class: 'rw', style: 'align-items:flex-start' },
-        el('div', { class: 'm' }, el('b', {}, `${short(x.date)}, ${hm(x.at)}` + (ed && ed.id === x.id ? ' · правится' : '')),
-          el('small', { style: 'white-space:normal' }, x.items.map((i) => `${i.source} ${rcAmt(i.amount, i.currency)}`).join(' · ')),
-          el('small', {}, `по факту ${sg(x.total_rub)} ₽` + (x.expected_rub != null ? ` · по календарю ${sg(x.expected_rub)} ₽` : ''))),
-        el('div', { class: 'r', style: `color:${diff == null ? 'var(--hint)' : diff === 0 ? 'var(--good)' : diff < 0 ? 'var(--bad)' : 'var(--warn)'}` },
-          diff == null ? '—' : diff === 0 ? 'сошлось' : `${diff > 0 ? '+' : '−'}${n(diff)} ₽`),
-        el('button', { class: 'xdel', type: 'button', 'aria-label': 'Новая сверка копированием этой', title: 'Копировать в новую сверку', onclick: () => copyRec(x) }, '⧉'),
-        el('button', { class: 'xdel', type: 'button', 'aria-label': 'Изменить сверку', title: 'Изменить', onclick: () => editRec(x) }, '✎'),
-        el('button', { class: 'xdel', type: 'button', 'aria-label': 'Удалить сверку', onclick: (e) => delRec(e.currentTarget, x.id) }, '×'));
-    }))) : null;
+    el('div', { class: 'rc-tw' }, el('table', { class: 'rc-t' },
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Дата'),
+        ...cols.map((c) => el('th', { scope: 'col' }, c.name + (dupName(c) ? ' ' + RC_CUR[c.cur] : ''))),
+        el('th', { scope: 'col' }, 'По факту'), el('th', { scope: 'col' }, 'Разница'), el('th', { scope: 'col' }, el('span', { class: 'sr', style: 'position:absolute;clip:rect(0 0 0 0)' }, 'Действия')))),
+      el('tbody', {}, ...H.map((x, r) => {
+        const diff = x.diff_rub == null ? null : Math.round(x.diff_rub), older = cells[r + 1];
+        return el('tr', {},
+          el('th', { scope: 'row' }, `${short(x.date)}, ${hm(x.at)}`, ed && ed.id === x.id ? el('small', {}, 'правится') : null),
+          ...cols.map((c) => {
+            const v = cells[r].get(c.key);
+            if (v == null) return el('td', { class: 'none' }, '—');
+            const d = older ? chg(v, older.get(c.key)) : null;
+            return el('td', {}, rcAmt(v, c.cur), d ? el('small', {}, d) : null);
+          }),
+          el('td', { class: 'tot' }, `${sg(x.total_rub)} ₽`, older ? el('small', {}, chg(x.total_rub, H[r + 1].total_rub)) : null),
+          el('td', { class: 'tot', style: `color:${diff == null ? 'var(--hint)' : diff === 0 ? 'var(--good)' : diff < 0 ? 'var(--bad)' : 'var(--warn)'}` },
+            diff == null ? '—' : diff === 0 ? 'сошлось' : `${diff > 0 ? '+' : '−'}${n(diff)} ₽`),
+          el('td', { class: 'acts' }, el('div', {},
+            el('button', { class: 'xdel', type: 'button', 'aria-label': 'Новая сверка копированием этой', title: 'Копировать в новую сверку', onclick: () => copyRec(x) }, '⧉'),
+            el('button', { class: 'xdel', type: 'button', 'aria-label': 'Изменить сверку', title: 'Изменить', onclick: () => editRec(x) }, '✎'),
+            el('button', { class: 'xdel', type: 'button', 'aria-label': 'Удалить сверку', title: 'Удалить', onclick: (e) => delRec(e.currentTarget, x.id) }, '×'))));
+      })))),
+    el('div', { class: 'hint' }, 'Мелко под суммой — изменение с предыдущей сверки. Прочерк — в той сверке источника не было.')) : null;
   $('secRec').replaceChildren(...[form, hist].filter(Boolean));
   rcPaint();
 }
