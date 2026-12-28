@@ -1442,7 +1442,7 @@ async function addCashFromCal() {
 // по курсу ЦБ и сравнивается с «Остатком сегодня» календаря. Сохранение только пишет историю, остаток не правит.
 const RC_CUR = { RUB: '₽', KZT: '₸', VND: '₫' };
 const RC_NAME = { RUB: 'Рубли', KZT: 'Тенге', VND: 'Донги' };
-const rc = { data: null, rows: null, key: null, edit: null };   // edit — правим сохранённую сверку: { id, date, at, expected, rates }
+const rc = { data: null, rows: null, key: null, edit: null, copy: null };   // copy — новая сверка, предзаполненная из прошлой: { date, at }   // edit — правим сохранённую сверку: { id, date, at, expected, rates }
 const rcBlank = () => ({ source: '', cur: 'RUB', amount: '' });
 // сверку прошлого дня правим по её курсам и её остатку календаря, сегодняшнюю — по текущим (как посчитает сервер)
 const rcOld = () => rc.edit && rc.edit.date !== rc.data.today ? rc.edit : null;
@@ -1520,7 +1520,7 @@ function renderRec() {
   const kzt = rcRate('KZT'), vnd = rcRate('VND');
   const hm = (isoAt) => { const at = new Date(isoAt); return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
   const form = card(
-    el('div', {}, el('b', { style: 'font-size:17px' }, ed ? `Правка сверки от ${short(ed.date)}, ${hm(ed.at)}` : `Сверка на ${dayTitle(D.today, D.today)}`),
+    el('div', {}, el('b', { style: 'font-size:17px' }, ed ? `Правка сверки от ${short(ed.date)}, ${hm(ed.at)}` : rc.copy ? `Новая сверка · копия от ${short(rc.copy.date)}, ${hm(rc.copy.at)}` : `Сверка на ${dayTitle(D.today, D.today)}`),
       el('div', { class: 'hint' }, 'Сколько денег лежит на самом деле. Источник пишешь сам, валюту выбираешь: рубли, тенге или донги.')),
     el('datalist', { id: 'rcSources' }, ...known.map((v) => el('option', { value: v }))),
     el('div', { class: 'rows' }, ...rc.rows.map(rowEl)),
@@ -1533,7 +1533,7 @@ function renderRec() {
     el('div', { class: 'hint', id: 'rcDiffHint' }),
     el('div', { class: 'error', id: 'rcMsg', role: 'alert', hidden: true }),
     el('button', { class: 'btn', type: 'button', onclick: (e) => saveRec(e.currentTarget) }, ed ? 'Сохранить изменения' : 'Сохранить сверку'),
-    ed ? el('button', { class: 'btn ghost', type: 'button', onclick: () => { rc.edit = null; rc.rows = null; loadRec(); } }, 'Отмена') : null);
+    ed || rc.copy ? el('button', { class: 'btn ghost', type: 'button', onclick: () => { rc.edit = null; rc.copy = null; rc.rows = null; loadRec(); } }, 'Отмена') : null);
 
   const hist = D.history.length ? card(
     el('b', { style: 'font-size:17px' }, 'Прошлые сверки'),
@@ -1545,13 +1545,22 @@ function renderRec() {
           el('small', {}, `по факту ${sg(x.total_rub)} ₽` + (x.expected_rub != null ? ` · по календарю ${sg(x.expected_rub)} ₽` : ''))),
         el('div', { class: 'r', style: `color:${diff == null ? 'var(--hint)' : diff === 0 ? 'var(--good)' : diff < 0 ? 'var(--bad)' : 'var(--warn)'}` },
           diff == null ? '—' : diff === 0 ? 'сошлось' : `${diff > 0 ? '+' : '−'}${n(diff)} ₽`),
+        el('button', { class: 'xdel', type: 'button', 'aria-label': 'Новая сверка копированием этой', title: 'Копировать в новую сверку', onclick: () => copyRec(x) }, '⧉'),
         el('button', { class: 'xdel', type: 'button', 'aria-label': 'Изменить сверку', title: 'Изменить', onclick: () => editRec(x) }, '✎'),
         el('button', { class: 'xdel', type: 'button', 'aria-label': 'Удалить сверку', onclick: (e) => delRec(e.currentTarget, x.id) }, '×'));
     }))) : null;
   $('secRec').replaceChildren(...[form, hist].filter(Boolean));
   rcPaint();
 }
+// копия: те же источники, валюты и суммы в форме НОВОЙ сверки — подправить и сохранить ещё одну (курс и остаток сегодняшние)
+function copyRec(x) {
+  rc.edit = null; rc.copy = { date: x.date, at: x.at };
+  rc.rows = x.items.map((i) => ({ source: i.source, cur: i.currency, amount: rcFmt(i.amount) }));
+  renderRec();
+  $('secRec').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 function editRec(x) {
+  rc.copy = null;
   rc.edit = { id: x.id, date: x.date, at: x.at, expected: x.expected_rub,
     rates: Object.fromEntries(x.items.filter((i) => i.currency !== 'RUB' && i.rate).map((i) => [i.currency, i.rate])) };
   rc.rows = x.items.map((i) => ({ source: i.source, cur: i.currency, amount: rcFmt(i.amount) }));
@@ -1577,7 +1586,7 @@ async function saveRec(btn) {
     if (rc.edit) await papi('recon_update', { id: rc.edit.id, items });
     else await papi('recon_save', { items, key: rc.key });
     const was = rc.edit;
-    rc.key = null; rc.rows = null; rc.edit = null; haptic(); toast(was ? 'Сверка изменена' : 'Сверка сохранена');
+    rc.key = null; rc.rows = null; rc.edit = null; rc.copy = null; haptic(); toast(was ? 'Сверка изменена' : 'Сверка сохранена');
     await loadRec();
   } catch (e) { fail(e.message); btn.disabled = false; btn.textContent = rc.edit ? 'Сохранить изменения' : 'Сохранить сверку'; }
 }
