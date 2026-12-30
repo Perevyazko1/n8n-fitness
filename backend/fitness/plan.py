@@ -12,6 +12,8 @@ kaspi-pay: платёжный календарь — факт до сегодн�
   (был, убран 23.12.2026: пользователь планирует еду и прочее своими плановыми операциями).
 - Просрочено: не подтверждено и дата < сегодня. На график и в остаток не идёт, ждёт в таблице: подтвердить
   на дату или перенести вперёд.
+- Выключено (active = false, схема в kaspi-pay/sql/2026-12-30_op_active.sql): ручная операция лежит в таблице, но на график,
+  в остаток и в просроченные не идёт — чтобы сравнить прогноз с ней и без неё, не удаляя.
 - Остаток: kaspi_plan_anchor = деньги на НАЧАЛО дня anchor.date; дальше + приход − расход по дням.
   До даты якоря остатка нет (None).
 - Неделя — Пт–Чт, как у лимита.
@@ -99,7 +101,7 @@ def _rows(cur):
 
 
 # ---------- операции ----------
-_OP_COLS = "id, direction, title, amount_rub, date, article, comment, confirmed, split_group"
+_OP_COLS = "id, direction, title, amount_rub, date, article, comment, confirmed, split_group, active"
 
 
 def _state(confirmed, d, today):
@@ -109,7 +111,8 @@ def _state(confirmed, d, today):
 def _op_out(r, today):
     return {"id": r["id"], "direction": r["direction"], "title": r["title"], "rub": float(r["amount_rub"]),
             "date": r["date"].isoformat(), "article": r["article"], "comment": r["comment"],
-            "confirmed": r["confirmed"], "state": _state(r["confirmed"], r["date"], today),
+            "confirmed": r["confirmed"], "active": r["active"],
+            "state": _state(r["confirmed"], r["date"], today) if r["active"] else "off",
             "split": bool(r["split_group"])}
 
 
@@ -137,6 +140,10 @@ def _fields(b, current=None):
         out["article"] = _text(b.get("article"), "article", 60)
     if current is None or "comment" in b:
         out["comment"] = _text(b.get("comment"), "comment", 300) or None
+    if "active" in b:
+        if not isinstance(b["active"], bool):
+            raise KaspiError("active: true или false")
+        out["active"] = b["active"]
     return out
 
 
@@ -148,11 +155,11 @@ def op_add(b, user_id=None):
         raise KaspiError("date: подтверждённая операция не может быть в будущем")
     with connection.cursor() as cur:
         cur.execute("""INSERT INTO kaspi_plan_ops (direction, title, amount_rub, date, article, comment,
-                                                   confirmed, confirmed_at, key, created_by)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s)
+                                                   confirmed, confirmed_at, key, created_by, active)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s THEN now() END, %s, %s, %s)
                        ON CONFLICT (key) DO NOTHING RETURNING id""",
                     [f["direction"], f["title"], f["amount_rub"], f["date"], f["article"], f["comment"],
-                     confirmed, confirmed, key, user_id])
+                     confirmed, confirmed, key, user_id, f.get("active", True)])
         row = cur.fetchone()
         if row:
             return {"ok": True, "id": row[0], "result": "created"}
@@ -161,7 +168,7 @@ def op_add(b, user_id=None):
 
 
 def op_update(b, user_id=None):
-    """{id, ...поля}. Перенос — это правка date: подтверждённую нельзя в будущее."""
+    """{id, ...поля}. Перенос — это правка date: подтверждённую нельзя в будущее. active: false — выключить."""
     op = _get(_int(b.get("id")))
     f = _fields(b, current=op)
     if not f:
@@ -220,10 +227,10 @@ def op_split(b, user_id=None):
                     [ps[0][0], ps[0][1], group, op["id"]])
         for a, d in ps[1:]:
             cur.execute("""INSERT INTO kaspi_plan_ops (direction, title, amount_rub, date, article, comment,
-                                                       split_group, key, created_by)
-                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                                                       split_group, key, created_by, active)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                         [op["direction"], op["title"], a, d, op["article"], op["comment"], group,
-                         f"split|{uuid.uuid4().hex}", user_id])
+                         f"split|{uuid.uuid4().hex}", user_id, op["active"]])
             ids.append(cur.fetchone()[0])
     return {"ok": True, "ids": ids}
 
@@ -273,7 +280,7 @@ def calendar(b, user_id=None):
                          WHERE date BETWEEN %s AND %s ORDER BY date, id""", [calc_from, ext_to])
         ops = _rows(cur)
         cur.execute(f"""SELECT {_OP_COLS} FROM kaspi_plan_ops
-                         WHERE NOT confirmed AND date < %s ORDER BY date, id""", [today])
+                         WHERE NOT confirmed AND active AND date < %s ORDER BY date, id""", [today])
         overdue = _rows(cur)
         cur.execute("SELECT article FROM kaspi_plan_ops WHERE article <> '' GROUP BY 1 ORDER BY max(id) DESC LIMIT 40")
         articles = [r[0] for r in cur.fetchall()]
@@ -288,7 +295,7 @@ def calendar(b, user_id=None):
                                        "source": "kaspi", "category": cat, "article": CATEGORIES[cat]})
     for r in ops:
         st = _state(r["confirmed"], r["date"], today)
-        if st == "overdue":
+        if st == "overdue" or not r["active"]:
             continue
         segs.setdefault(r["date"], []).append({"dir": r["direction"], "rub": float(r["amount_rub"]), "state": st,
                                                "source": "manual", "id": r["id"], "title": r["title"],
@@ -344,18 +351,21 @@ def facts(b, user_id=None):
         raise KaspiError("from/to: интервал до 92 дней")
     with connection.cursor() as cur:
         cur.execute(f"""SELECT e.id, e.op_date, e.card, e.merchant, NULLIF(r.name_ru, ''), e.amount_rub,
-                               COALESCE(e.category, r.category, 'other')
+                               COALESCE(e.category, r.category, 'other'), NULLIF(c.label, ''), c.color
                           {kaspi._FROM}
+                          LEFT JOIN kaspi_cards c ON c.card = e.card
                          WHERE e.kind = 'purchase' AND e.op_date BETWEEN %s AND %s AND e.op_date <= %s
                          ORDER BY e.op_date, e.stmt_pos NULLS LAST, e.id""", [frm, to, today])
         rows = cur.fetchall()
     items = []
-    for eid, d, card, merchant, name_ru, rub, cat in rows:
+    for eid, d, card, merchant, name_ru, rub, cat, who, who_color in rows:
         v = kaspi._spend(rub) or 0.0
         cat = cat if cat in CATEGORIES else "other"
         items.append({"id": eid, "date": d.isoformat(), "title": name_ru or merchant, "rub": round(abs(v), 2),
                       "direction": "out" if v >= 0 else "in", "category": cat, "article": CATEGORIES[cat],
-                      "cash": card == kaspi.CASH})
+                      "cash": card == kaspi.CASH,
+                      # чья трата — владелец карты (kaspi_cards.label); у наличных владельца нет
+                      "who": None if card == kaspi.CASH else who, "who_color": who_color})
     return {"ok": True, "items": items}
 
 

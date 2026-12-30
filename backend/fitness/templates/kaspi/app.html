@@ -268,8 +268,19 @@
   .pc-main small { display: block; color: var(--hint); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pc-chip { flex: none; max-width: 38%; padding: 2px 9px; border-radius: 8px; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: var(--text); background: color-mix(in srgb, var(--c) 24%, var(--bg)); box-shadow: inset 3px 0 0 var(--c); }
+  .pc-who { flex: none; min-height: 28px; padding: 2px 9px; border: 0; border-radius: 999px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    color: var(--text); background: color-mix(in srgb, var(--c) 24%, var(--bg)); }
+  .pc-who.on { box-shadow: 0 0 0 2px var(--c); }
+  span.pc-who { background: none; cursor: default; padding: 0; }
+  @media (min-width: 900px) { .pc-who { width: 76px; text-align: center; } }
   .pc-amt { flex: none; text-align: right; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .pc-amt.in { color: var(--good); }
+  .pc-act { flex: none; position: relative; width: 36px; height: 22px; padding: 0; border: 0; border-radius: 999px; background: var(--hint); cursor: pointer; transition: background .15s; }
+  .pc-act::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .pc-act.on { background: var(--accent); }
+  .pc-act.on::after { transform: translateX(14px); }
+  .pc-row.off .pc-main, .pc-row.off .pc-chip, .pc-row.off .pc-date { opacity: .5; }
+  .pc-row.off .pc-amt { opacity: .5; text-decoration: line-through; }
   .pc-handle { flex: none; width: 24px; text-align: center; color: var(--hint); cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
   @media (min-width: 900px) { .pc-chip { width: 170px; max-width: none; } .pc-amt { width: 120px; } }
   .pc-ghost { position: fixed; z-index: 30; pointer-events: none; padding: 6px 10px; border-radius: 10px; font-size: 13px; font-weight: 600;
@@ -970,7 +981,7 @@ const sg = (v) => (Number(v) < 0 ? '−' : '') + n(v);
 const fin = (v) => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace(/\s/g, ' ');
 const finBlur = (e) => { const v = parseAmount(e.target.value); if (Number.isFinite(v)) e.target.value = fin(v); };
 const dm = (s) => { const d = pd(s); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`; };
-const STATE_RU = { fact: 'факт', plan: 'план', overdue: 'просрочено' };
+const STATE_RU = { fact: 'факт', plan: 'план', overdue: 'просрочено', off: 'выключена — в прогноз не идёт' };
 const wideMq = window.matchMedia('(min-width: 900px)');
 const isWide = () => wideMq.matches;
 
@@ -989,7 +1000,7 @@ function showSection(s) {
 document.querySelectorAll('#sections button').forEach((b) => b.addEventListener('click', () => showSection(b.dataset.s)));
 
 const pc = { month: null, data: null, sel: null, flow: 'all', pay: 'all', manual: true, scope: 'period', facts: {}, win: null,
-  f: { date: null, title: null, article: null } };   // фильтры таблицы: клик по дате / названию / статье
+  f: { date: null, title: null, article: null, who: null } };   // фильтры таблицы: клик по дате / названию / статье / чья трата
 // «Grab* A-A58J…» и «Grab* A-A57P…» — один продавец: ключ названия — часть до «*»
 const titleKey = (t) => String(t || '').split('*')[0].trim().toLowerCase();
 const titleLabel = (t) => String(t || '').includes('*') ? String(t).split('*')[0].trim() : String(t || '');
@@ -1228,25 +1239,26 @@ async function renderTable() {
   }
   const F = pc.f;
   if (F.date && (over || F.date < from || F.date > to)) F.date = null;      // день вне выделения — фильтр по дате снимаем
-  const filtered = !!(F.date || F.title || F.article);
+  if (F.who && (over || pc.manual)) F.who = null;                           // «чья трата» есть только у строк выписки
+  const filtered = !!(F.date || F.title || F.article || F.who);
   const pay = over || pc.manual ? 'all' : pc.pay;                            // наличные / безнал — только строки выписки и наличных, ручные скрыты
   rows = rows.filter((r) => (pc.flow === 'all' || r.direction === pc.flow) && (!F.date || r.date === F.date)
       && (pay === 'all' || (!r.manual && !!r.cash === (pay === 'cash')))
-      && (!F.title || titleKey(r.title) === F.title.key) && (!F.article || (r.article || '') === F.article))
+      && (!F.title || titleKey(r.title) === F.title.key) && (!F.article || (r.article || '') === F.article) && (!F.who || r.who === F.who))
     .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (b.manual ? 1 : 0) - (a.manual ? 1 : 0));
   const days = D.days.filter((d) => d.date >= from && d.date <= to);
   const byRows = over || filtered || pay !== 'all';                                          // с фильтром итог — по строкам списка
-  const sumIn = byRows ? rows.filter((r) => r.direction === 'in').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.in_rub, 0);
-  const sumOut = byRows ? rows.filter((r) => r.direction === 'out').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.out_rub, 0);
+  const sumIn = byRows ? rows.filter((r) => r.direction === 'in' && r.state !== 'off').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.in_rub, 0);
+  const sumOut = byRows ? rows.filter((r) => r.direction === 'out' && r.state !== 'off').reduce((t, r) => t + r.rub, 0) : days.reduce((t, d) => t + d.out_rub, 0);
   const endBal = !byRows && days.length ? days[days.length - 1].balance_end : null;
   const startBal = !byRows && days.length ? days[0].balance_start : null;
   const setF = (k, v) => { const same = k === 'title' ? F.title && F.title.key === v.key : F[k] === v; F[k] = same ? null : v; renderTable(); };
   const fchip = (label, k) => el('button', { class: 'pc-fchip', type: 'button', 'aria-label': `Снять фильтр: ${label}`, onclick: () => { F[k] = null; renderTable(); } }, label, el('span', { 'aria-hidden': 'true' }, ' ✕'));
   const fbar = filtered ? el('div', { class: 'pc-fbar' },
-    F.date ? fchip(short(F.date), 'date') : null, F.title ? fchip(F.title.label, 'title') : null, F.article ? fchip(F.article, 'article') : null,
+    F.date ? fchip(short(F.date), 'date') : null, F.title ? fchip(F.title.label, 'title') : null, F.article ? fchip(F.article, 'article') : null, F.who ? fchip(F.who, 'who') : null,
     el('b', {}, sumIn ? `+${n(sumIn)} ₽` : null, sumIn && sumOut ? ' · ' : null, sumOut || !sumIn ? `${n(sumOut)} ₽` : null),
     el('span', { class: 'hint' }, `${rows.length} ${plural(rows.length, 'операция', 'операции', 'операций')}` + (pc.manual ? ' · только ручные' : '')),
-    el('button', { class: 'link', type: 'button', style: 'padding:0', onclick: () => { pc.f = { date: null, title: null, article: null }; renderTable(); } }, 'Сбросить фильтр')) : null;
+    el('button', { class: 'link', type: 'button', style: 'padding:0', onclick: () => { pc.f = { date: null, title: null, article: null, who: null }; renderTable(); } }, 'Сбросить фильтр')) : null;
   const title = over ? 'Просроченные за всё время' : !pc.sel ? `${MONTHS[pd(D.from).getMonth()]} целиком`
     : from === to ? dayTitle(from, D.today) : `${short(from)} — ${short(to)}`;
   const seg = el('div', { class: 'seg seg3 pc-flow', role: 'group', 'aria-label': 'Тип' }, ...[['all', 'Все'], ['in', 'Приходы'], ['out', 'Расходы']].map(([k, v]) =>
@@ -1257,7 +1269,7 @@ async function renderTable() {
   const row = (r) => {
     const c = r.manual ? artColor(r.article || r.title) : COLORS[r.category];
     const meta = [wide ? null : dm(r.date), r.manual ? STATE_RU[r.state] : r.cash ? 'наличные' : 'выписка', r.comment || null].filter(Boolean).join(' · ');
-    return el('div', { class: 'pc-row' + (r.manual ? '' : ' ro'), oncontextmenu: r.manual ? (e) => opMenu(e, r) : null },
+    return el('div', { class: 'pc-row' + (r.manual ? '' : ' ro') + (r.state === 'off' ? ' off' : ''), oncontextmenu: r.manual ? (e) => opMenu(e, r) : null },
       r.manual ? el('button', { class: 'pc-check' + (r.confirmed ? ' on' : ''), type: 'button', 'aria-label': r.confirmed ? 'Снять подтверждение' : 'Подтвердить',
           onclick: () => toggleConfirm(r) }, r.confirmed ? '✓' : '')
         : el('span', { class: 'pc-check dot', style: `--c:${c}` }),
@@ -1266,9 +1278,14 @@ async function renderTable() {
       el('button', { class: 'pc-main' + (F.title && F.title.key === titleKey(r.title) ? ' on' : ''), type: 'button', title: 'Только это название',
           onclick: () => setF('title', { key: titleKey(r.title), label: titleLabel(r.title) }) },
         el('b', {}, r.title), el('small', { class: r.state === 'overdue' ? 'st-bad' : '' }, meta)),
+      r.who ? el('button', { class: 'pc-who' + (F.who === r.who ? ' on' : ''), type: 'button', style: `--c:${r.who_color || 'var(--hint)'}`, title: `Только траты: ${r.who}`,
+        onclick: () => setF('who', r.who) }, r.who) : (wide ? el('span', { class: 'pc-who' }) : null),
       r.article ? el('button', { class: 'pc-chip' + (F.article === r.article ? ' on' : ''), type: 'button', style: `--c:${c}`, title: 'Только эта статья',
         onclick: () => setF('article', r.article) }, r.article) : (wide ? el('span', {}) : null),
       el('span', { class: 'pc-amt' + (r.direction === 'in' ? ' in' : '') }, (r.direction === 'in' ? '+' : '') + n(r.rub) + ' ₽'),
+      r.manual ? el('button', { class: 'pc-act' + (r.active ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': String(!!r.active),
+          'aria-label': 'Учитывать в прогнозе', title: r.active ? 'Учитывается. Нажми — убрать из прогноза' : 'Выключена. Нажми — вернуть в прогноз',
+          onclick: () => toggleActive(r) }) : (wide ? el('span', { class: 'pc-act', style: 'visibility:hidden' }) : null),
       r.manual ? el('button', { class: 'pc-edit', type: 'button', 'aria-label': 'Открыть операцию', onclick: () => openOp(r) }, '✎') : (wide ? el('span', { class: 'pc-edit' }) : null),
       wide ? (r.manual ? el('span', { class: 'pc-handle', title: 'Перетащи на день графика', 'aria-hidden': 'true', onpointerdown: (e) => startOpDrag(e, r) }, '⠿') : el('span', {})) : null);
   };
@@ -1283,15 +1300,18 @@ async function renderTable() {
     el('div', { class: 'pc-filters' }, ...[seg, paySeg,
       el('label', { class: 'pc-tgl' }, el('input', { type: 'checkbox', checked: pc.manual, onchange: (e) => { pc.manual = e.target.checked; if (pc.manual) pc.pay = 'all'; renderTable(); } }), 'Только ручные'),
       el('button', { class: 'pc-over' + (over ? ' on' : ''), type: 'button', disabled: !nOver && !over,
-        onclick: () => { pc.scope = over ? 'period' : 'overdue'; renderTable(); } }, over ? 'К выделенному' : `Просроченные · ${nOver}`)].filter(Boolean)),
+        onclick: () => { if (over) { pc.scope = 'period'; pc.flow = pc.flowBack || pc.flow; } else { pc.scope = 'overdue'; pc.flowBack = pc.flow; pc.flow = 'all'; } renderTable(); } }, over ? 'К выделенному' : `Просроченные · ${nOver}`)].filter(Boolean)),
     fbar,
     over ? el('div', { class: 'hint' }, 'Дата прошла, а подтверждения нет. Поставь галку и выбери день оплаты — операция встанет в факт. Или перенеси вперёд: открой и поменяй дату.') : null,
     rows.length ? el('div', { class: 'pc-rows' }, ...rows.map(row))
-      : el('div', { class: 'empty' }, over ? 'Просроченных нет.' : !pc.manual && pc.facts[from + '|' + to] === 'loading' ? 'Загружаю…'
+      : el('div', { class: 'empty' }, over ? (pc.flow !== 'all' && nOver ? `Среди просроченных нет ${pc.flow === 'in' ? 'приходов' : 'расходов'} — переключи на «Все».` : 'Просроченных нет.') : !pc.manual && pc.facts[from + '|' + to] === 'loading' ? 'Загружаю…'
         : filtered || pay !== 'all' ? 'Под фильтр ничего не попало.' : pc.manual ? 'Ручных операций в выделенных днях нет. «＋ Операция» — запланировать доход или расход.' : 'Операций нет.'),
   ].filter(Boolean));
 }
 
+function toggleActive(o) {
+  papi('op_update', { id: o.id, active: !o.active }).then(() => { haptic(); return loadCal(true); }).catch((e) => toast(e.message));
+}
 function toggleConfirm(o) {
   if (o.confirmed) { papi('op_unconfirm', { id: o.id }).then(() => loadCal(true), (e) => toast(e.message)); return; }
   openConfirm(o);
@@ -1303,13 +1323,14 @@ function opMenu(e, o) {
   const m = $('pcMenu'), item = (label, fn, cls) => el('button', { type: 'button', class: cls || '', onclick: () => { m.classList.remove('open'); fn(); } }, label);
   m.replaceChildren(...[
     item(o.confirmed ? 'Снять подтверждение' : 'Подтвердить…', () => toggleConfirm(o)),
+    item(o.active ? 'Выключить из прогноза' : 'Вернуть в прогноз', () => toggleActive(o)),
     item('Открыть', () => openOp(o)),
     item('Копировать', () => openOp(o, { copy: true })),
     o.confirmed ? null : item('Разбить на части', () => openOp(o, { split: true })),
     item('Удалить', () => papi('op_delete', { id: o.id }).then(() => loadCal(true), (er) => toast(er.message)), 'danger')].filter(Boolean));
   m.classList.add('open');
   m.style.left = Math.min(e.clientX, window.innerWidth - 220) + 'px';
-  m.style.top = Math.min(e.clientY, window.innerHeight - 230) + 'px';
+  m.style.top = Math.min(e.clientY, window.innerHeight - 270) + 'px';
 }
 document.addEventListener('click', () => $('pcMenu').classList.remove('open'));
 document.addEventListener('keydown', (e) => {
